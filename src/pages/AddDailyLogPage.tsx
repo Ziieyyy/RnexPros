@@ -146,6 +146,19 @@ export default function AddDailyLogPage() {
       const { error } = await supabase.from('daily_logs').insert(payload);
       if (error) throw error;
 
+      // Update Job Metadata if it's a Client Update
+      if (role === 'Project Coordinator' && (payload as any).log_type === 'client') {
+        // Update last_log_date on the job to reflect new activity
+        await supabase
+          .from('jobs')
+          .update({
+            last_log_date: date,
+            // We can't easily atomic increment total_logs without a DB function, 
+            // but updating the date is the most critical part for "new update" visibility.
+          })
+          .eq('id', jobId);
+      }
+
       toast({ title: "Log Created", description: "Daily log submitted successfully." });
       navigate(`/jobs/${jobId}/logs`);
     } catch (err: any) {

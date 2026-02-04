@@ -43,6 +43,23 @@ export type Job = {
   total_logs: number;
   last_log_date: string | null;
   created_at: string;
+  // New fields from Job Creation Form
+  reference_no?: string;
+  project_type?: string;
+  contract_price?: number;
+  project_manager?: string;
+  client_ic?: string;
+  client_phone?: string;
+  client_email?: string;
+  address_street?: string;
+  address_city?: string;
+  address_postcode?: string;
+  address_state?: string;
+  property_type?: string;
+  square_meters?: number;
+  specification?: string;
+  project_file_url?: string;
+  access_control?: any[];
 };
 
 export type DailyLog = {

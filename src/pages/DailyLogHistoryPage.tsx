@@ -10,6 +10,7 @@ import {
   Eye,
   Plus,
   Download,
+  FileText
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -32,10 +33,12 @@ import {
 } from "@/components/ui/table";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { supabaseUtils } from "@/lib/supabase-utils";
+import { useAuth } from "@/contexts/AuthContext";
 
 export default function DailyLogHistoryPage() {
   const navigate = useNavigate();
   const { jobId } = useParams();
+  const { user } = useAuth(); // Get user for role checks
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [dateRange, setDateRange] = useState("all");
@@ -111,6 +114,9 @@ export default function DailyLogHistoryPage() {
     return matchesSearch && matchesStatus;
   });
 
+  const isMainContractor = user?.role === 'Main-Contractor';
+  const canCreateLog = !isMainContractor; // Only SubCon and Coordinator allowed
+
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Page Header */}
@@ -119,7 +125,7 @@ export default function DailyLogHistoryPage() {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => navigate("/jobs")}
+            onClick={() => navigate(`/jobs/${jobId}`)}
           >
             <ArrowLeft size={20} />
           </Button>
@@ -142,10 +148,12 @@ export default function DailyLogHistoryPage() {
             <Download size={16} />
             Export
           </Button>
-          <Button variant="accent" onClick={() => navigate(`/jobs/${jobId}/logs/add`)}>
-            <Plus size={16} />
-            New Log
-          </Button>
+          {canCreateLog && (
+            <Button variant="accent" onClick={() => navigate(`/jobs/${jobId}/logs/add`)}>
+              <Plus size={16} />
+              New Log
+            </Button>
+          )}
         </div>
       </div>
 
@@ -189,10 +197,34 @@ export default function DailyLogHistoryPage() {
 
       {/* Logs Table */}
       {filteredLogs.length === 0 ? (
-        <EmptyState
-          type="logs"
-          onAction={() => navigate(`/jobs/${jobId}/logs/add`)}
-        />
+        isMainContractor && dailyLogs.length === 0 ? (
+          // Main-Contractor Empty State (No Logs at all)
+          <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
+            <div className="w-20 h-20 rounded-full bg-muted flex items-center justify-center mb-6">
+              <FileText size={36} className="text-muted-foreground" />
+            </div>
+            <h3 className="text-lg font-semibold text-foreground mb-2">
+              No Daily Logs Available
+            </h3>
+            <p className="text-muted-foreground max-w-sm mb-6">
+              Daily logs will appear here once Sub-Contractors submit site updates or Project Coordinators publish client reports.
+            </p>
+            <Button variant="accent" onClick={() => navigate('/jobs')}>
+              View Jobs
+            </Button>
+          </div>
+        ) : (
+          // Default Empty State (Or Search Empty)
+          <EmptyState
+            type={dailyLogs.length === 0 ? "logs" : "search"} // Use 'search' type if we have logs but filter hid them
+            onAction={canCreateLog ? () => navigate(`/jobs/${jobId}/logs/add`) : undefined}
+            actionLabel={canCreateLog ? undefined : "Clear Search"}
+          // If we have logs but search results are empty, onAction should be clear search.
+          // If no logs, and CANNOT create logs (e.g. Client view), we should probably show 'Nothing here'.
+          // But existing EmptyState handles 'logs' type with 'Add Daily Log' button.
+          // We need to override action if canCreateLog is false.
+          />
+        )
       ) : (
         <Card variant="elevated">
           <CardContent className="p-0">

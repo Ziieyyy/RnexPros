@@ -19,6 +19,9 @@ DROP POLICY IF EXISTS "Users can create their own daily logs" ON daily_logs;
 DROP POLICY IF EXISTS "Users can update their own daily logs" ON daily_logs;
 DROP POLICY IF EXISTS "Sub-Contractors can create sub-contractor logs" ON daily_logs;
 DROP POLICY IF EXISTS "Project Coordinators can create client logs" ON daily_logs;
+DROP POLICY IF EXISTS "Strict View Policy" ON daily_logs;
+DROP POLICY IF EXISTS "Strict Create Policy" ON daily_logs;
+DROP POLICY IF EXISTS "Strict Update Policy" ON daily_logs;
 
 -- VIEW POLICY
 CREATE POLICY "Strict View Policy" ON daily_logs

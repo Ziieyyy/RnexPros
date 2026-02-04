@@ -5,12 +5,16 @@ import {
   Briefcase,
   ClipboardList,
   User,
+  Users,
   LogOut,
   ChevronLeft,
   ChevronRight,
   HardHat,
   Bell,
   Settings,
+  Calendar,
+  Layout,
+  Receipt,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -52,16 +56,21 @@ interface AppSidebarProps {
 
 export function AppSidebar({ collapsed, onToggle }: AppSidebarProps) {
   const navigate = useNavigate();
-  const { logout } = useAuth();
-  
+  const { user, logout } = useAuth(); // Get user role and logout function
+
   const menuItems = [
     { to: "/dashboard", icon: <LayoutDashboard size={20} />, label: "Dashboard" },
-    { to: "/jobs", icon: <Briefcase size={20} />, label: "Jobs" },
-    { to: "/daily-logs", icon: <ClipboardList size={20} />, label: "Daily Logs" },
-    { to: "/notifications", icon: <Bell size={20} />, label: "Notifications" },
-    { to: "/profile", icon: <User size={20} />, label: "Profile" },
+    { to: "/schedules", icon: <Calendar size={20} />, label: "Schedules" },
+    { to: "/gantt", icon: <Layout size={20} />, label: "Gantt Chart" },
+    { to: "/jobs", icon: <Briefcase size={20} />, label: "Projects" },
+    { to: "/daily-logs", icon: <ClipboardList size={20} />, label: "Daily Log" },
+    { to: "/variation-orders", icon: <Receipt size={20} />, label: "Variation Order" },
+    // Only show User Management for Main-Contractor
+    ...(user?.role === 'Main-Contractor' ? [
+      { to: "/users", icon: <Users size={20} />, label: "User Management" }
+    ] : [])
   ];
-  
+
   const handleLogout = async () => {
     await logout();
     navigate("/login", { replace: true });

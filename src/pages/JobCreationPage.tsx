@@ -1,447 +1,597 @@
-
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, Briefcase, MapPin, Calendar, User, Building, Save, X } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+    Briefcase,
+    Calendar,
+    MapPin,
+    Building,
+    User,
+    Check,
+    Users,
+    Mail,
+    Phone,
+    Save,
+    UploadCloud
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { AppModal } from "@/components/shared/AppModal";
-import { supabase } from "@/lib/supabase";
-import { supabaseUtils } from "@/lib/supabase-utils";
 import { useAuth } from "@/contexts/AuthContext";
+import { supabase } from "@/lib/supabase";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
+
+// Component for Standard Inputs (Bordered, clean, like the image)
+const StandardInput = ({ label, required, ...props }: any) => (
+    <div className="space-y-2">
+        <Label className="text-sm font-semibold text-foreground">
+            {label} {required && <span className="text-destructive">*</span>}
+        </Label>
+        <Input
+            {...props}
+            className={cn(
+                "h-10 rounded-md border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50",
+                props.className
+            )}
+        />
+    </div>
+);
+
+const StandardSelect = ({ label, required, children, ...props }: any) => (
+    <div className="space-y-2">
+        <Label className="text-sm font-semibold text-foreground">
+            {label} {required && <span className="text-destructive">*</span>}
+        </Label>
+        <Select {...props}>
+            <SelectTrigger className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">
+                <SelectValue placeholder="Select..." />
+            </SelectTrigger>
+            <SelectContent>
+                {children}
+            </SelectContent>
+        </Select>
+    </div>
+);
+
+// Access Row Component
+const AccessRow = ({ name, role, hasAccess, onToggle }: { name: string, role: string, hasAccess: boolean, onToggle: () => void }) => (
+    <div className="flex items-center justify-between py-4 border-b border-border/40 hover:bg-muted/30 px-2 transition-colors rounded-sm">
+        <div className="flex flex-col">
+            <span className="font-medium text-sm text-foreground">{name}</span>
+            <span className="text-xs text-muted-foreground capitalize">{role}</span>
+        </div>
+        <div className="flex items-center gap-3">
+            <span className={cn("text-xs font-medium", hasAccess ? "text-teal-600" : "text-muted-foreground")}>
+                {hasAccess ? "Viewing Access" : "No Access"}
+            </span>
+            <Switch
+                checked={hasAccess}
+                onCheckedChange={onToggle}
+                className="data-[state=checked]:bg-teal-600"
+            />
+        </div>
+    </div>
+);
 
 export default function JobCreationPage() {
     const navigate = useNavigate();
-    const { user, session } = useAuth();
+    const { user } = useAuth();
     const [loading, setLoading] = useState(false);
     const [showSuccessModal, setShowSuccessModal] = useState(false);
-    const [showCancelModal, setShowCancelModal] = useState(false);
+    const [activeTab, setActiveTab] = useState<'job' | 'client' | 'project_in_charge'>('job');
 
-    // Enhanced debug effect with connection testing
-    useEffect(() => {
-        console.log('Job Creation Page loaded');
-        // Test Supabase connection when component mounts
-        const testConnection = async () => {
-            try {
-                console.log('Testing Supabase connection...');
-                const { data, error } = await supabase
-                    .from('jobs')
-                    .select('count')
-                    .limit(1);
-
-                if (error) {
-                    console.log('❌ Supabase connection test failed:', error.message);
-                } else {
-                    console.log('✅ Supabase connection test passed');
-                }
-            } catch (error: any) {
-                console.log('❌ Connection test error:', error.message);
-                if (error.name === 'AbortError') {
-                    console.log('⏰ TIMEOUT DETECTED - This is likely your issue');
-                }
-            }
-        };
-
-        testConnection();
-    }, []);
-
+    // Form State
     const [formData, setFormData] = useState({
-        title: "",
-        description: "",
-        client: "",
-        location: "",
+        projectName: "",
+        referenceNo: "",
+        projectType: "",
+        status: "New-project",
+        contractPrice: "0.00",
+        projectManager: "Wallmaster Digital",
+        // Client Info
+        clientName: "",
+        clientIC: "",
+        clientPhone: "",
+        clientEmail: "",
+        // Timeline & Site
         startDate: "",
         endDate: "",
+        addressStreet: "",
+        addressCity: "",
+        addressPostcode: "",
+        addressState: "",
+        propertyType: "",
+        squareMeters: "",
+        specification: "",
     });
 
-    const [errors, setErrors] = useState<Record<string, string>>({});
+    const [accessList, setAccessList] = useState<any[]>([]);
 
-    const validateForm = () => {
-        const newErrors: Record<string, string> = {};
-        if (!formData.title.trim()) newErrors.title = "Title is required";
-        if (!formData.client.trim()) newErrors.client = "Client is required";
-        if (!formData.location.trim()) newErrors.location = "Location is required";
-        if (!formData.startDate) newErrors.startDate = "Start date is required";
-        if (!formData.endDate) newErrors.endDate = "End date is required";
-        if (formData.startDate && formData.endDate && formData.startDate > formData.endDate) {
-            newErrors.startDate = "Start date must be before end date";
-        }
-        setErrors(newErrors);
-        return Object.keys(newErrors).length === 0;
+    useEffect(() => {
+        const fetchUsers = async () => {
+            const { data, error } = await supabase
+                .from('users')
+                .select('*')
+                .order('name');
+
+            if (data) {
+                // Initialize access list with all users, default access is false unless it's the current user maybe?
+                // Request says "Display list of all possible users". 
+                // We'll map them to the shape needed for AccessRow
+                const initialAccessList = data.map(u => ({
+                    id: u.id,
+                    name: u.name,
+                    role: u.role,
+                    hasAccess: false // Default no access
+                }));
+                setAccessList(initialAccessList);
+            }
+        };
+        fetchUsers();
+    }, []);
+
+    const handleAccessToggle = (id: string) => {
+        setAccessList(prev => prev.map(item =>
+            item.id === id ? { ...item, hasAccess: !item.hasAccess } : item
+        ));
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!validateForm()) return;
+    const [file, setFile] = useState<File | null>(null);
 
+    const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+        if (e.target.files && e.target.files[0]) {
+            setFile(e.target.files[0]);
+        }
+    };
+
+    const handleSubmit = async (e?: React.FormEvent) => {
+        if (e) e.preventDefault();
         setLoading(true);
-        // Track request timing
-        const startTime = Date.now();
 
         try {
-            // Check if user is authorized to create jobs (should be Main-Contractor)
-            if (user?.role !== 'Main-Contractor') {
-                throw new Error("Only Main-Contractors can create jobs");
+            // 1. Validation
+            if (!formData.projectName || !formData.referenceNo || !formData.clientName) {
+                toast.error("Please fill in all required fields (Project Name, Ref No, Client Name)");
+                setLoading(false);
+                return;
             }
 
-            console.log('Creating job with data:', {
-                title: formData.title,
-                description: formData.description,
-                client: formData.client,
-                location: formData.location,
-                start_date: formData.startDate,
-                end_date: formData.endDate
-            });
+            let projectFileUrl = "";
 
-            // Prepare job data
-            const jobData = {
-                title: formData.title,
-                description: formData.description,
-                client: formData.client,
-                location: formData.location,
-                start_date: formData.startDate,
-                end_date: formData.endDate,
-                status: 'pending',
+            // 2. File Upload (if exists)
+            if (file) {
+                const fileExt = file.name.split('.').pop();
+                const fileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+
+                // Ensure bucket exists or just try upload
+                const { error: uploadError, data: uploadData } = await supabase.storage
+                    .from('project-files') // Make sure this bucket exists in Supabase
+                    .upload(fileName, file);
+
+                if (uploadError) {
+                    console.error("File upload error:", uploadError);
+                    // Continue without file or throw? Let's warn but continue.
+                    toast.warning("Failed to upload file, but creating job...");
+                } else {
+                    const { data: { publicUrl } } = supabase.storage
+                        .from('project-files')
+                        .getPublicUrl(fileName);
+                    projectFileUrl = publicUrl;
+                }
+            }
+
+            // 3. Prepare Data
+            const newJob = {
+                title: formData.projectName,
+                reference_no: formData.referenceNo,
+                project_type: formData.projectType,
+                status: formData.status,
+                contract_price: parseFloat(formData.contractPrice) || 0,
+                project_manager: formData.projectManager,
+
+                // Timeline
+                start_date: formData.startDate || null,
+                end_date: formData.endDate || null,
+
+                // Client
+                client: formData.clientName, // Main client field
+                client_ic: formData.clientIC,
+                client_phone: formData.clientPhone,
+                client_email: formData.clientEmail,
+
+                // Address
+                address_street: formData.addressStreet,
+                address_city: formData.addressCity,
+                address_postcode: formData.addressPostcode,
+                address_state: formData.addressState,
+                location: `${formData.addressCity || ''} ${formData.addressState || ''}`.trim(), // Fallback location string
+
+                // Properties
+                property_type: formData.propertyType,
+                square_meters: parseFloat(formData.squareMeters) || 0,
+
+                // Details
+                specification: formData.specification,
+                project_file_url: projectFileUrl,
+                access_control: accessList,
+
+                // Defautls
                 progress: 0,
                 team_size: 0,
-                total_logs: 0,
+                total_logs: 0
             };
 
-            // Create the job using supabase utils with timeout monitoring
-            console.log('Sending job creation request...');
-            const createdJob = await supabaseUtils.createJob(jobData);
+            console.log("Submitting Job Data:", newJob);
 
-            const duration = Date.now() - startTime;
-            console.log('Job created successfully:', createdJob);
-            console.log('Request duration:', duration, 'ms');
+            // 4. Insert into DB
+            const { data, error } = await supabase
+                .from('jobs')
+                .insert([newJob])
+                .select();
 
-            if (duration > 10000) {
-                console.log('⚠️ WARNING: Request took longer than 10 seconds');
+            if (error) {
+                throw error;
             }
 
+            console.log("Job Created:", data);
             setShowSuccessModal(true);
+
         } catch (error: any) {
-            console.error("Error creating job:", error);
-            const duration = Date.now() - startTime;
-
-            // Handle different types of errors with detailed information
-            let errorMessage = "Failed to create job. Please try again.";
-
-            if (error.name === 'AbortError' || error.message?.includes('aborted')) {
-                errorMessage = `⏰ REQUEST TIMEOUT (${duration}ms): The request took too long. Try: 1) Check internet connection 2) Try different network 3) Check Supabase status`;
-                console.log('⏰ TIMEOUT ERROR DETECTED - Duration:', duration, 'ms');
-            } else if (error.message?.includes('Failed to fetch')) {
-                errorMessage = "🌐 NETWORK ERROR: Please check your internet connection and try again.";
-            } else if (error.message?.includes('permission')) {
-                errorMessage = "🔐 ACCESS DENIED: Only Main-Contractors can create jobs.";
-            } else if (error.message) {
-                errorMessage = `❌ ERROR (${duration}ms): ${error.message}`;
-            }
-
-            // Show error with duration information
-            alert(errorMessage);
+            console.error("Creation Error:", error);
+            toast.error(`Failed to create job: ${error.message || 'Unknown error'}`);
         } finally {
             setLoading(false);
         }
     };
 
-    const handleCancel = () => {
-        if (Object.values(formData).some(value => value !== "")) {
-            setShowCancelModal(true);
-        } else {
-            navigate(-1);
-        }
-    };
-
-    const confirmCancel = () => {
-        setShowCancelModal(false);
-        navigate(-1);
-    };
-
     return (
-        <div className="space-y-6 animate-fade-in">
-            {/* Page Header */}
+        <div className="max-w-6xl mx-auto pb-20 animate-fade-in space-y-6">
+            {/* Top Bar */}
             <div className="flex items-center justify-between">
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="icon" onClick={handleCancel}>
-                        <ArrowLeft size={20} />
-                    </Button>
-                    <div>
-                        <h1 className="text-2xl font-bold text-foreground">Create New Job</h1>
-                        <p className="text-muted-foreground">
-                            Add a new construction project to your system
-                        </p>
-                    </div>
+                <h1 className="text-3xl font-bold tracking-tight text-foreground">Project</h1>
+                <div className="text-sm text-muted-foreground">
+                    <span className="hover:text-primary cursor-pointer" onClick={() => navigate('/dashboard')}>Dashboard</span>
+                    <span className="mx-2">/</span>
+                    <span className="text-foreground font-medium">Create Job</span>
+                </div>
+            </div>
+
+            {/* Main Content Card */}
+            <div className="bg-card rounded-lg border shadow-sm overflow-hidden">
+                {/* Tabs Header */}
+                <div className="flex border-b">
+                    <button
+                        onClick={() => setActiveTab('job')}
+                        className={cn(
+                            "px-6 py-4 text-sm font-medium transition-colors border-b-2",
+                            activeTab === 'job'
+                                ? "border-primary text-primary"
+                                : "border-transparent text-muted-foreground hover:text-foreground"
+                        )}
+                    >
+                        Job
+                    </button>
+                    <button
+                        onClick={() => setActiveTab('client')}
+                        className={cn(
+                            "px-6 py-4 text-sm font-medium transition-colors border-b-2",
+                            activeTab === 'client'
+                                ? "border-primary text-primary"
+                                : "border-transparent text-muted-foreground hover:text-foreground"
+                        )}
+                    >
+                        Client
+                    </button>
+                    <button
+                        onClick={() => setActiveTab('project_in_charge')}
+                        className={cn(
+                            "px-6 py-4 text-sm font-medium transition-colors border-b-2",
+                            activeTab === 'project_in_charge'
+                                ? "border-primary text-primary"
+                                : "border-transparent text-muted-foreground hover:text-foreground"
+                        )}
+                    >
+                        Project In Charge
+                    </button>
                 </div>
 
-                {/* Debug Button */}
-                <div className="flex gap-2">
-                    <Button variant="outline" size="sm" onClick={() => {
-                        console.log('Debug Info:', { user, session });
-                        alert('Debug info logged to console');
-                    }}>
-                        Debug
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={async () => {
-                        // Test Supabase connection with detailed feedback
-                        try {
-                            console.log('Testing connection...');
-                            const startTime = Date.now();
-                            const { data, error } = await supabase
-                                .from('jobs')
-                                .select('count')
-                                .limit(1);
-                            const duration = Date.now() - startTime;
+                {/* Content Area */}
+                <div className="p-8 min-h-[500px]">
+                    <form id="create-job-form" onSubmit={handleSubmit}>
 
-                            if (error) {
-                                console.log('❌ Connection failed:', error.message);
-                                console.log('⏱️ Duration:', duration, 'ms');
-                                alert(`❌ Connection failed (${duration}ms): ${error.message}`);
-                            } else {
-                                console.log('✅ Connection successful');
-                                console.log('⏱️ Duration:', duration, 'ms');
-                                alert(`✅ Connected successfully (${duration}ms)`);
-                            }
-                        } catch (err: any) {
-                            console.log('❌ Connection test error:', err.message);
-                            console.log('Error name:', err.name);
-                            if (err.name === 'AbortError') {
-                                alert('⏰ TIMEOUT ERROR: Request aborted - this is your issue!');
-                            } else {
-                                alert(`❌ Connection test error: ${err.message}`);
-                            }
-                        }
-                    }}>
-                        Test Connection
-                    </Button>
-                    <Button variant="outline" size="sm" onClick={async () => {
-                        // Quick database table check
-                        try {
-                            console.log('Checking database tables...');
-                            // Test jobs table
-                            const jobsTest = await supabase.from('jobs').select('count').limit(1);
-                            console.log('Jobs table:', jobsTest.error || '✅ Accessible');
+                        {/* Tab: JOB */}
+                        {activeTab === 'job' && (
+                            <div className="space-y-8 animate-in fade-in slide-in-from-left-4 duration-300">
+                                {/* General Section */}
+                                <section className="space-y-6">
+                                    <h2 className="text-2xl font-normal text-foreground/90">General</h2>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+                                        <StandardInput
+                                            label="Project Name"
+                                            required
+                                            placeholder="EXP: HARMONY HEIGHTS"
+                                            value={formData.projectName}
+                                            onChange={(e: any) => setFormData({ ...formData, projectName: e.target.value })}
+                                        />
+                                        <StandardInput
+                                            label="Project / Reference Number"
+                                            required
+                                            placeholder="EXP: 240201DJR3TGSU"
+                                            value={formData.referenceNo}
+                                            onChange={(e: any) => setFormData({ ...formData, referenceNo: e.target.value })}
+                                        />
+                                        <StandardInput
+                                            label="Project Type"
+                                            required
+                                            placeholder="EXP: INTERIOR DESIGN"
+                                            value={formData.projectType}
+                                            onChange={(e: any) => setFormData({ ...formData, projectType: e.target.value })}
+                                        />
+                                        <StandardSelect
+                                            label="Status"
+                                            value={formData.status}
+                                            onValueChange={(val: string) => setFormData({ ...formData, status: val })}
+                                        >
+                                            <SelectItem value="New-project">New-project</SelectItem>
+                                            <SelectItem value="Ongoing">Ongoing</SelectItem>
+                                            <SelectItem value="Pending">Pending</SelectItem>
+                                        </StandardSelect>
 
-                            // Test users table
-                            const usersTest = await supabase.from('users').select('count').limit(1);
-                            console.log('Users table:', usersTest.error || '✅ Accessible');
+                                        <div className="md:col-span-1">
+                                            <StandardInput
+                                                label="Contract Price"
+                                                type="number"
+                                                placeholder="0.00"
+                                                value={formData.contractPrice}
+                                                onChange={(e: any) => setFormData({ ...formData, contractPrice: e.target.value })}
+                                            />
+                                        </div>
+                                        <div className="md:col-span-1">
+                                            <StandardSelect
+                                                label="Project Managers"
+                                                value={formData.projectManager}
+                                                onValueChange={(val: string) => setFormData({ ...formData, projectManager: val })}
+                                            >
+                                                <SelectItem value="Wallmaster Digital">Wallmaster Digital</SelectItem>
+                                                <SelectItem value="Other">Other</SelectItem>
+                                            </StandardSelect>
+                                        </div>
+                                    </div>
+                                </section>
 
-                            // Test RLS policy
-                            const policyTest = await supabase
-                                .from('jobs')
-                                .select('id')
-                                .limit(1);
-                            console.log('RLS Policy test:', policyTest.error || '✅ Working');
+                                <div className="h-px bg-border/40 my-8" />
 
-                            alert('✅ Database structure check complete - see console for details');
-                        } catch (err: any) {
-                            console.log('Database check error:', err.message);
-                            alert(`❌ Database check failed: ${err.message}`);
-                        }
-                    }}>
-                        Check Tables
+                                {/* Timeline Section */}
+                                <section className="space-y-6">
+                                    <h2 className="text-2xl font-normal text-foreground/90">Project Timeline</h2>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+                                        <StandardInput
+                                            label="Start Date"
+                                            type="date"
+                                            value={formData.startDate}
+                                            onChange={(e: any) => setFormData({ ...formData, startDate: e.target.value })}
+                                        />
+                                        <StandardInput
+                                            label="End Date"
+                                            type="date"
+                                            value={formData.endDate}
+                                            onChange={(e: any) => setFormData({ ...formData, endDate: e.target.value })}
+                                        />
+                                    </div>
+                                </section>
+
+                                <div className="h-px bg-border/40 my-8" />
+
+                                {/* Project Site Section */}
+                                <section className="space-y-6">
+                                    <h2 className="text-2xl font-normal text-foreground/90">Project Site</h2>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+                                        <div className="md:col-span-2">
+                                            <StandardInput
+                                                label="Street Address"
+                                                placeholder="EXP: No.69, Jalan Ampang,Kampung Datuk Keramat"
+                                                value={formData.addressStreet}
+                                                onChange={(e: any) => setFormData({ ...formData, addressStreet: e.target.value })}
+                                            />
+                                        </div>
+                                        <StandardInput
+                                            label="City"
+                                            placeholder="EXP: SHAH ALAM"
+                                            value={formData.addressCity}
+                                            onChange={(e: any) => setFormData({ ...formData, addressCity: e.target.value })}
+                                        />
+                                        <StandardInput
+                                            label="Postcode"
+                                            placeholder="EXP: 40400"
+                                            value={formData.addressPostcode}
+                                            onChange={(e: any) => setFormData({ ...formData, addressPostcode: e.target.value })}
+                                        />
+                                        <StandardSelect
+                                            label="State"
+                                            required
+                                            value={formData.addressState}
+                                            onValueChange={(val: string) => setFormData({ ...formData, addressState: val })}
+                                        >
+                                            <SelectItem value="Johor">Johor</SelectItem>
+                                            <SelectItem value="Kedah">Kedah</SelectItem>
+                                            <SelectItem value="Kelantan">Kelantan</SelectItem>
+                                            <SelectItem value="Melaka">Melaka</SelectItem>
+                                            <SelectItem value="Negeri Sembilan">Negeri Sembilan</SelectItem>
+                                            <SelectItem value="Pahang">Pahang</SelectItem>
+                                            <SelectItem value="Perak">Perak</SelectItem>
+                                            <SelectItem value="Perlis">Perlis</SelectItem>
+                                            <SelectItem value="Pulau Pinang">Pulau Pinang</SelectItem>
+                                            <SelectItem value="Sabah">Sabah</SelectItem>
+                                            <SelectItem value="Sarawak">Sarawak</SelectItem>
+                                            <SelectItem value="Selangor">Selangor</SelectItem>
+                                            <SelectItem value="Terengganu">Terengganu</SelectItem>
+                                            <SelectItem value="Kuala Lumpur">W.P. Kuala Lumpur</SelectItem>
+                                            <SelectItem value="Labuan">W.P. Labuan</SelectItem>
+                                            <SelectItem value="Putrajaya">W.P. Putrajaya</SelectItem>
+                                        </StandardSelect>
+
+                                        <StandardSelect
+                                            label="Properties Type"
+                                            value={formData.propertyType}
+                                            onValueChange={(val: string) => setFormData({ ...formData, propertyType: val })}
+                                        >
+                                            <SelectItem value="Residential">Residential</SelectItem>
+                                            <SelectItem value="Commercial">Commercial</SelectItem>
+                                            <SelectItem value="Industrial">Industrial</SelectItem>
+                                        </StandardSelect>
+                                        <StandardInput
+                                            label="Square Meters"
+                                            type="number"
+                                            placeholder="EXP: 1200"
+                                            value={formData.squareMeters}
+                                            onChange={(e: any) => setFormData({ ...formData, squareMeters: e.target.value })}
+                                        />
+                                    </div>
+                                </section>
+
+                                <div className="h-px bg-border/40 my-8" />
+
+                                {/* Project Details Section */}
+                                <section className="space-y-6">
+                                    <h2 className="text-2xl font-normal text-foreground/90">Project Details</h2>
+                                    <div className="space-y-6">
+                                        <div className="space-y-2">
+                                            <Label className="text-sm font-semibold text-foreground">Project Specification</Label>
+                                            <Textarea
+                                                className="min-h-[120px] rounded-md border-input bg-background"
+                                                placeholder="Enter project specifications..."
+                                                value={formData.specification}
+                                                onChange={(e) => setFormData({ ...formData, specification: e.target.value })}
+                                            />
+                                        </div>
+
+                                        <div className="space-y-2">
+                                            <Label className="text-sm font-semibold text-foreground">Project File</Label>
+                                            <div className="border-2 border-dashed border-input rounded-lg p-6 flex flex-col items-center justify-center text-center hover:bg-muted/50 transition-colors cursor-pointer relative">
+                                                <input
+                                                    type="file"
+                                                    onChange={handleFileChange}
+                                                    className="absolute inset-0 opacity-0 cursor-pointer"
+                                                />
+                                                <UploadCloud className="h-8 w-8 text-muted-foreground mb-2" />
+                                                <span className="text-sm font-medium text-foreground">{file ? file.name : "Click to upload or drag and drop"}</span>
+                                                <span className="text-xs text-muted-foreground mt-1">PDF, DOC, JPG up to 10MB</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </section>
+                            </div>
+                        )}
+
+                        {/* Tab: CLIENT */}
+                        {activeTab === 'client' && (
+                            <div className="space-y-8 animate-in fade-in slide-in-from-right-4 duration-300">
+                                <section className="space-y-6">
+                                    <h2 className="text-2xl font-normal text-foreground/90">Client Details</h2>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
+                                        <StandardInput
+                                            label="Client Name"
+                                            required
+                                            placeholder="e.g. Amirul Azraei"
+                                            value={formData.clientName}
+                                            onChange={(e: any) => setFormData({ ...formData, clientName: e.target.value })}
+                                        />
+                                        <StandardInput
+                                            label="Reference / IC Number"
+                                            required
+                                            placeholder="900101-14-XXXX"
+                                            value={formData.clientIC}
+                                            onChange={(e: any) => setFormData({ ...formData, clientIC: e.target.value })}
+                                        />
+                                        <StandardInput
+                                            label="Phone Number"
+                                            placeholder="+60 12-345 6789"
+                                            type="tel"
+                                            value={formData.clientPhone}
+                                            onChange={(e: any) => setFormData({ ...formData, clientPhone: e.target.value })}
+                                        />
+                                        <StandardInput
+                                            label="Email"
+                                            placeholder="client@example.com"
+                                            type="email"
+                                            value={formData.clientEmail}
+                                            onChange={(e: any) => setFormData({ ...formData, clientEmail: e.target.value })}
+                                        />
+                                    </div>
+                                </section>
+
+                            </div>
+                        )}
+
+                        {/* Tab: PROJECT IN CHARGE */}
+                        {activeTab === 'project_in_charge' && (
+                            <div className="space-y-8 animate-in fade-in slide-in-from-right-4 duration-300">
+                                <section className="space-y-6">
+                                    <div className="flex justify-between items-center">
+                                        <h2 className="text-2xl font-normal text-foreground/90">Project Team & Access</h2>
+                                    </div>
+
+                                    <div className="rounded-md border-0 space-y-1">
+                                        <div className="grid grid-cols-12 px-4 py-3 text-xs font-semibold uppercase text-muted-foreground border-b border-border/50">
+                                            <div className="col-span-8">User / Role</div>
+                                            <div className="col-span-4 text-right">Job Viewing Access</div>
+                                        </div>
+                                        {accessList.length === 0 ? (
+                                            <div className="py-8 text-center text-muted-foreground text-sm">Loading users...</div>
+                                        ) : (
+                                            accessList.map((user) => (
+                                                <div key={user.id} className="grid grid-cols-12 items-center px-4 py-4 hover:bg-muted/30 transition-colors border-b border-border/40 last:border-0">
+                                                    <div className="col-span-8 flex flex-col">
+                                                        <span className="font-medium text-sm text-foreground">{user.name}</span>
+                                                        <span className="text-xs text-muted-foreground capitalize">{user.role}</span>
+                                                    </div>
+                                                    <div className="col-span-4 flex items-center justify-end gap-3">
+                                                        <span className={cn("text-xs font-medium transition-colors", user.hasAccess ? "text-teal-600" : "text-muted-foreground/50")}>
+                                                            {user.hasAccess ? "Top Access" : "No Access"}
+                                                        </span>
+                                                        <Switch
+                                                            checked={user.hasAccess}
+                                                            onCheckedChange={() => handleAccessToggle(user.id)}
+                                                            className="data-[state=checked]:bg-teal-600"
+                                                        />
+                                                    </div>
+                                                </div>
+                                            ))
+                                        )}
+                                    </div>
+                                </section>
+                            </div>
+                        )}
+                    </form>
+                </div>
+
+                {/* Footer attached to card or sticky at bottom of page? Image implied card content. 
+                    I'll add a footer bar inside the card. */}
+                <div className="border-t p-6 bg-muted/5 flex justify-end">
+                    <Button
+                        onClick={() => handleSubmit()}
+                        size="lg"
+                        className="bg-primary hover:bg-primary/90 text-primary-foreground min-w-[150px]"
+                        disabled={loading}
+                    >
+                        {loading ? "Saving..." : "Create Job"}
                     </Button>
                 </div>
             </div>
 
-            {/* Check if user has permission */}
-            {user?.role !== 'Main-Contractor' && (
-                <Card className="bg-destructive/10 border-destructive">
-                    <CardContent className="p-6 text-center">
-                        <h3 className="text-lg font-medium text-destructive">Access Denied</h3>
-                        <p className="text-destructive/80 mt-1">
-                            Only Main-Contractors can create jobs.
-                        </p>
-                        <Button className="mt-4" onClick={() => navigate('/jobs')}>
-                            Back to Jobs
-                        </Button>
-                    </CardContent>
-                </Card>
-            )}
-
-            {user?.role === 'Main-Contractor' && (
-                <form onSubmit={handleSubmit}>
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        {/* Main Form */}
-                        <div className="lg:col-span-2 space-y-6">
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="text-lg flex items-center gap-2">
-                                        <Briefcase size={18} className="text-accent" /> Job Information
-                                    </CardTitle>
-                                </CardHeader>
-                                <CardContent className="space-y-4">
-                                    <div className="space-y-2">
-                                        <Label>
-                                            Job Title <span className="text-destructive">*</span>
-                                        </Label>
-                                        <Input
-                                            placeholder="Enter job title"
-                                            icon={<Briefcase size={16} />}
-                                            value={formData.title}
-                                            onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                                            error={!!errors.title}
-                                        />
-                                        {errors.title && (
-                                            <p className="text-sm text-destructive">{errors.title}</p>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-2">
-                                        <Label>
-                                            Client Name <span className="text-destructive">*</span>
-                                        </Label>
-                                        <Input
-                                            placeholder="Enter client name"
-                                            icon={<User size={16} />}
-                                            value={formData.client}
-                                            onChange={(e) => setFormData({ ...formData, client: e.target.value })}
-                                            error={!!errors.client}
-                                        />
-                                        {errors.client && (
-                                            <p className="text-sm text-destructive">{errors.client}</p>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-2">
-                                        <Label>
-                                            Location <span className="text-destructive">*</span>
-                                        </Label>
-                                        <Input
-                                            placeholder="Enter job location"
-                                            icon={<MapPin size={16} />}
-                                            value={formData.location}
-                                            onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                                            error={!!errors.location}
-                                        />
-                                        {errors.location && (
-                                            <p className="text-sm text-destructive">{errors.location}</p>
-                                        )}
-                                    </div>
-
-                                    <div className="space-y-2">
-                                        <Label>Description</Label>
-                                        <Textarea
-                                            placeholder="Enter job description"
-                                            value={formData.description}
-                                            onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                                            rows={4}
-                                        />
-                                    </div>
-                                </CardContent>
-                            </Card>
-
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="text-lg flex items-center gap-2">
-                                        <Calendar size={18} className="text-info" /> Timeline
-                                    </CardTitle>
-                                </CardHeader>
-                                <CardContent className="space-y-4">
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                        <div className="space-y-2">
-                                            <Label>
-                                                Start Date <span className="text-destructive">*</span>
-                                            </Label>
-                                            <Input
-                                                type="date"
-                                                value={formData.startDate}
-                                                onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
-                                                error={!!errors.startDate}
-                                            />
-                                            {errors.startDate && (
-                                                <p className="text-sm text-destructive">{errors.startDate}</p>
-                                            )}
-                                        </div>
-                                        <div className="space-y-2">
-                                            <Label>
-                                                End Date <span className="text-destructive">*</span>
-                                            </Label>
-                                            <Input
-                                                type="date"
-                                                value={formData.endDate}
-                                                onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
-                                                error={!!errors.endDate}
-                                            />
-                                            {errors.endDate && (
-                                                <p className="text-sm text-destructive">{errors.endDate}</p>
-                                            )}
-                                        </div>
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        </div>
-
-                        {/* Sidebar */}
-                        <div className="space-y-6">
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="text-lg">Actions</CardTitle>
-                                </CardHeader>
-                                <CardContent className="space-y-3">
-                                    <Button
-                                        type="submit"
-                                        variant="accent"
-                                        size="lg"
-                                        className="w-full"
-                                        loading={loading}
-                                        disabled={user?.role !== 'Main-Contractor' || loading}
-                                    >
-                                        <Save size={18} className="mr-2" />
-                                        {loading ? 'Creating Job...' : 'Create Job'}
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="lg"
-                                        className="w-full"
-                                        onClick={handleCancel}
-                                    >
-                                        Cancel
-                                    </Button>
-                                </CardContent>
-                            </Card>
-
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="text-lg flex items-center gap-2">
-                                        <Building size={18} className="text-muted-foreground" /> Role Requirement
-                                    </CardTitle>
-                                </CardHeader>
-                                <CardContent>
-                                    <p className="text-sm text-muted-foreground">
-                                        Only users with the <span className="font-medium text-accent">Main-Contractor</span> role can create jobs.
-                                    </p>
-                                </CardContent>
-                            </Card>
-                        </div>
-                    </div>
-                </form>
-            )}
-
-            {/* Success Modal */}
             <AppModal
                 open={showSuccessModal}
                 onOpenChange={setShowSuccessModal}
                 type="success"
-                title="Job Created Successfully!"
-                description="The new job has been created and added to your project list."
+                title="Job Created Successfully"
+                description={`Project "${formData.projectName}" has been initiated.`}
                 confirmLabel="View Jobs"
                 onConfirm={() => navigate('/jobs')}
-            />
-
-            {/* Cancel Confirmation Modal */}
-            <AppModal
-                open={showCancelModal}
-                onOpenChange={setShowCancelModal}
-                type="warning"
-                title="Discard Changes?"
-                description="Are you sure you want to leave? Your progress will be lost."
-                confirmLabel="Discard"
-                cancelLabel="Continue Editing"
-                onConfirm={confirmCancel}
             />
         </div>
     );
