@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Supabase Browser Test</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+
+<body style="font-family: sans-serif; padding: 20px;">
+    <h1>Supabase Browser Connectivity Test</h1>
+    <p>This page tests if your browser can connect to Supabase directly, bypassing the React app.</p>
+
+    <div style="margin-bottom: 20px;">
+        <label>Email: <input type="email" id="email" value="demo@rnexpro.com"></label><br><br>
+        <label>Password: <input type="password" id="password" value="password123"></label><br><br>
+        <button onclick="testLogin()">Test Login</button>
+    </div>
+
+    <div id="status" style="padding: 10px; border: 1px solid #ccc; background: #f9f9f9;">
+        Ready to test.
+    </div>
+
+    <script>
+        // REPLACE THESE WITH YOUR EXACT VALUES FROM .ENV
+        const SUPABASE_URL = 'https://xkrnhqqjisfajobygjyb.supabase.co';
+        const SUPABASE_KEY = 'sb_publishable_Ea-6w1BVq2NvcvcJkgMyDg_mZSd2eTS'; // Using the one found in src/lib/supabase.ts fallback
+
+        const client = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+        async function testLogin() {
+            const statusDiv = document.getElementById('status');
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+
+            statusDiv.innerHTML = 'Testing connection... (State: <b>Connecting</b>)';
+            statusDiv.style.backgroundColor = '#fff3cd'; // Yellow
+
+            const start = Date.now();
+
+            try {
+                // 1. Simple Health Check (Public Table)
+                statusDiv.innerHTML += '<br>Step 1: Pinging database...';
+                const { count, error: healthError } = await client.from('jobs').select('*', { count: 'exact', head: true });
+
+                if (healthError) {
+                    // It's ok if permission denied, just want to know we reached the server
+                    statusDiv.innerHTML += `<br>Result: Server reached (${healthError.message})`;
+                } else {
+                    statusDiv.innerHTML += `<br>Result: Success (Jobs count: ${count})`;
+                }
+
+                // 2. Auth Test
+                statusDiv.innerHTML += '<br>Step 2: Attempting Login...';
+                const { data, error } = await client.auth.signInWithPassword({
+                    email,
+                    password
+                });
+
+                if (error) {
+                    throw error;
+                }
+
+                const duration = Date.now() - start;
+                statusDiv.innerHTML += `<br><b>SUCCESS!</b><br>Logged in as: ${data.user.email}<br>Duration: ${duration}ms`;
+                statusDiv.style.backgroundColor = '#d4edda'; // Green
+
+            } catch (err) {
+                const duration = Date.now() - start;
+                statusDiv.innerHTML += `<br><b>FAILED!</b><br>Error: ${err.message}<br>Duration: ${duration}ms`;
+                statusDiv.style.backgroundColor = '#f8d7da'; // Red
+                console.error(err);
+            }
+        }
+    </script>
+</body>
+
+</html>
