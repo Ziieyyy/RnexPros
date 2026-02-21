@@ -26,11 +26,11 @@ begin
           sch.id,
           sch.name,
           sch.status,
-          sch.end_date,
+          sch.created_at,
           (select avg(j.progress) from jobs j where j.schedule_id = sch.id) as average_progress
         from schedules sch
         where sch.status = 'active'
-        order by sch.start_date
+        order by sch.created_at desc
         limit 5
       ) s
     ),

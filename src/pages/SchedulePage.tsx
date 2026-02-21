@@ -1,82 +1,234 @@
-import { useState, useEffect } from "react";
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Filter, Layers, Info } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { useMemo, useState, useEffect } from "react";
+import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, Filter, Layers, FileText } from "lucide-react";
+import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-
-import { supabase } from "@/lib/supabase"; // Added import
+import { Skeleton } from "@/components/shared/LoadingStates";
+import { useAuth } from "@/contexts/AuthContext";
+import { useParams } from "react-router-dom";
+import { clientUpdateUtils, ClientUpdate } from "@/lib/supabase-client-updates";
+import ClientUpdateModal from "@/components/client-updates/ClientUpdateModal";
+import TaskDetailModal from "@/components/schedule/TaskDetailModal";
+import { GanttChart } from "@/components/schedule/GanttChart";
+import { useToast } from "@/components/ui/use-toast";
+import { supabase } from "@/lib/supabase";
+import { scheduleItemUtils, ScheduleItem } from "@/lib/supabase-schedule-items";
 
 // Types
-interface Task {
+type TaskCategory = 'long_term' | 'short' | 'other' | 'client_update';
+
+interface TaskBar {
   id: string;
   name: string;
-  project: string;
+  projectId: string;
+  projectName: string;
   startDate: Date;
   endDate: Date;
-  category: 'drafting' | 'extension' | 'other';
+  category: TaskCategory;
+  data?: ClientUpdate | ScheduleItem; // Store full data
 }
 
-interface Project {
+interface ProjectOption {
   id: string;
-  title: string;
+  name: string;
 }
-
-// Mock Data
-const MOCK_TASKS: Task[] = [
-  {
-    id: '1',
-    name: 'Foundation Drafting',
-    project: 'Klang Project', // Ensure this matches a real project title if possible, or keep as mock for now
-    startDate: new Date(2026, 1, 3), // Feb 3 2026
-    endDate: new Date(2026, 1, 14),
-    category: 'drafting'
-  },
-  {
-    id: '4',
-    name: 'Architectural Review',
-    project: 'Klang Project',
-    startDate: new Date(2026, 1, 25),
-    endDate: new Date(2026, 2, 5), // Crosses month
-    category: 'drafting'
-  }
-];
 
 export default function SchedulePage() {
-  const [currentDate, setCurrentDate] = useState(new Date(2026, 1, 4)); // Feb 4, 2026 (based on prompt context)
-  const [selectedProject, setSelectedProject] = useState("all");
-  const [tasks, setTasks] = useState<Task[]>(MOCK_TASKS);
-  const [projects, setProjects] = useState<Project[]>([]); // Real projects state
+  const today = useMemo(() => new Date(), []);
+  const [currentDate, setCurrentDate] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+  const [selectedProject, setSelectedProject] = useState<string>("all");
+  const [isLoading, setIsLoading] = useState(false);
+  const [clientUpdates, setClientUpdates] = useState<ClientUpdate[]>([]);
+  const [scheduleItems, setScheduleItems] = useState<ScheduleItem[]>([]);
+  const [selectedUpdate, setSelectedUpdate] = useState<ClientUpdate | null>(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [selectedScheduleItem, setSelectedScheduleItem] = useState<ScheduleItem | null>(null);
+  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  const [taskModalMode, setTaskModalMode] = useState<'view' | 'create' | 'edit'>('view');
+  const [showGanttView] = useState(false);
+  
+  const { user } = useAuth();
+  const { job_id: paramJobId } = useParams();
+  
+  // Get job_id from URL query parameter
+  const searchParams = new URLSearchParams(window.location.search);
+  const job_id = paramJobId || searchParams.get('job') || '';
+  
+  const { toast } = useToast();
 
+  // State for projects (jobs) to populate the filter dropdown
+  const [projects, setProjects] = useState<ProjectOption[]>([]);
+  const [tasks] = useState<TaskBar[]>([]);
+
+  // Fetch jobs for the project filter dropdown
   useEffect(() => {
-    const fetchProjects = async () => {
+    const fetchJobs = async () => {
       try {
         const { data, error } = await supabase
           .from('jobs')
           .select('id, title')
-          .neq('status', 'completed')
-          .order('title');
+          .order('title', { ascending: true });
 
         if (error) throw error;
-        setProjects(data || []);
-      } catch (err) {
-        console.error("Error fetching projects:", err);
+
+        const jobOptions: ProjectOption[] = (data || []).map(job => ({
+          id: job.id,
+          name: job.title,
+        }));
+
+        setProjects(jobOptions);
+      } catch (error: any) {
+        console.error('Error fetching jobs:', error);
+        toast({
+          title: 'Error',
+          description: 'Failed to fetch jobs for filter',
+          variant: 'destructive',
+        });
       }
     };
-    fetchProjects();
-  }, []);
 
-  // Calendar Logic
-  const getDaysInMonth = (date: Date) => {
-    return new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+    fetchJobs();
+  }, [toast]);
+
+  // Fetch client updates for the current month
+  useEffect(() => {
+    if (job_id) {
+      fetchClientUpdates();
+    }
+  }, [job_id, currentDate]);
+
+  // Fetch schedule items when month or project filter changes
+  useEffect(() => {
+    fetchScheduleItems();
+  }, [currentDate, selectedProject, job_id]);
+
+  const fetchClientUpdates = async () => {
+    if (!job_id) return;
+
+    try {
+      setIsLoading(true);
+      const updates = await clientUpdateUtils.fetchClientUpdatesForMonth(
+        job_id,
+        currentDate.getFullYear(),
+        currentDate.getMonth()
+      );
+      setClientUpdates(updates);
+    } catch (error: any) {
+      toast({
+        title: 'Error',
+        description: error.message || 'Failed to fetch client updates',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsLoading(false);
+    }
   };
 
+  const fetchScheduleItems = async () => {
+    try {
+      setIsLoading(true);
+      
+      // If a specific job is selected via URL, filter by that job
+      // Otherwise, use the project filter dropdown
+      const filterJobId = job_id || (selectedProject === 'all' ? undefined : selectedProject);
+      
+      const items = await scheduleItemUtils.fetchScheduleItemsForMonth(
+        currentDate.getFullYear(),
+        currentDate.getMonth(),
+        filterJobId
+      );
+      setScheduleItems(items);
+    } catch (error: any) {
+      toast({
+        title: 'Error',
+        description: error.message || 'Failed to fetch schedule items',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCreateUpdate = () => {
+    // If no job is selected and a project filter is active, use that
+    const targetJobId = job_id || (selectedProject !== 'all' ? selectedProject : null);
+    
+    if (!targetJobId) {
+      toast({
+        title: 'Error',
+        description: 'Please select a specific project from the filter to create a client update.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setSelectedUpdate(null);
+    setIsModalOpen(true);
+  };
+
+  const handleViewUpdate = (update: ClientUpdate) => {
+    setSelectedUpdate(update);
+    setIsModalOpen(true);
+  };
+
+  const handleModalClose = () => {
+    setIsModalOpen(false);
+    setSelectedUpdate(null);
+  };
+
+  const handleModalSuccess = () => {
+    fetchClientUpdates();
+  };
+
+  const handleViewScheduleItem = (item: ScheduleItem) => {
+    setSelectedScheduleItem(item);
+    setTaskModalMode('view');
+    setIsTaskModalOpen(true);
+  };
+
+  const handleEditScheduleItem = () => {
+    // Switch from view mode to edit mode
+    setTaskModalMode('edit');
+  };
+
+  const handleCreateTask = () => {
+    console.log('Create task clicked, job_id:', job_id);
+    
+    // If no job is selected and a project filter is active, use that
+    const targetJobId = job_id || (selectedProject !== 'all' ? selectedProject : null);
+    
+    if (!targetJobId) {
+      toast({
+        title: 'Error',
+        description: 'Please select a specific project from the filter to create a task.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setSelectedScheduleItem(null);
+    setTaskModalMode('create');
+    setIsTaskModalOpen(true);
+  };
+
+
+
+  const handleTaskModalClose = () => {
+    setIsTaskModalOpen(false);
+    setSelectedScheduleItem(null);
+    setTaskModalMode('view');
+  };
+
+  const handleTaskModalSuccess = () => {
+    fetchScheduleItems();
+  };
+
+  const getDaysInMonth = (date: Date) => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+
   const getFirstDayOfMonth = (date: Date) => {
-    // 0 = Sunday, 1 = Monday. We want Monday start.
+    // JS: 0 = Sunday ... 6 = Saturday. We want Monday = 0.
     const day = new Date(date.getFullYear(), date.getMonth(), 1).getDay();
-    return day === 0 ? 6 : day - 1; // Convert to Mon=0, Sun=6
+    return day === 0 ? 6 : day - 1;
   };
 
   const navigation = {
@@ -87,7 +239,7 @@ export default function SchedulePage() {
       setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1));
     },
     today: () => {
-      setCurrentDate(new Date(2026, 1, 4)); // Reset to "Today" (Prompt Context)
+      setCurrentDate(new Date(today.getFullYear(), today.getMonth(), 1));
     },
     selectMonth: (value: string) => {
       const [year, month] = value.split('-').map(Number);
@@ -95,7 +247,40 @@ export default function SchedulePage() {
     }
   };
 
-  const filteredTasks = tasks.filter(t => selectedProject === "all" || t.project === selectedProject);
+  const filteredTasks = tasks.filter(t => selectedProject === "all" || t.projectId === selectedProject);
+  
+  // Filter client updates by selected project
+  const filteredClientUpdates = selectedProject === "all" 
+    ? clientUpdates 
+    : clientUpdates.filter(update => update.job_id === selectedProject);
+
+  // Filter schedule items by selected project
+  const filteredScheduleItems = selectedProject === "all"
+    ? scheduleItems
+    : scheduleItems.filter(item => item.job_id === selectedProject);
+
+  const hasAnySchedules = tasks.length > 0 || scheduleItems.length > 0;
+  const hasSchedulesForSelectedProject = selectedProject === 'all'
+    ? hasAnySchedules
+    : (filteredTasks.length > 0 || filteredScheduleItems.length > 0);
+
+  const getTaskColor = (category: TaskCategory, status?: string) => {
+    // For schedule items, use status-based coloring
+    if (category === 'other' && status) {
+      return scheduleItemUtils.getStatusColor(status as ScheduleItem['status']);
+    }
+    
+    switch (category) {
+      case 'long_term':
+        return 'bg-purple-700 border-purple-800';
+      case 'short':
+        return 'bg-teal-600 border-teal-700';
+      case 'client_update':
+        return 'bg-blue-600 border-blue-700';
+      default:
+        return 'bg-yellow-500 border-yellow-600';
+    }
+  };
 
   const renderCalendarDays = () => {
     const totalDays = getDaysInMonth(currentDate);
@@ -110,17 +295,60 @@ export default function SchedulePage() {
     // Day cells
     for (let day = 1; day <= totalDays; day++) {
       const date = new Date(currentDate.getFullYear(), currentDate.getMonth(), day);
-      const isToday = day === 4 && currentDate.getMonth() === 1 && currentDate.getFullYear() === 2026; // Hardcoded "Today" check
+      const isToday =
+        date.getFullYear() === today.getFullYear() &&
+        date.getMonth() === today.getMonth() &&
+        date.getDate() === today.getDate();
 
-      // Find tasks for this day
+      // Combine regular tasks with client updates
       const daysTasks = filteredTasks.filter(task => {
-        // Simple overlap check: date >= start && date <= end
-        // Normalize time to avoid issues
         const d = new Date(date); d.setHours(0, 0, 0, 0);
         const s = new Date(task.startDate); s.setHours(0, 0, 0, 0);
         const e = new Date(task.endDate); e.setHours(23, 59, 59, 999);
         return d >= s && d <= e;
       });
+
+      // Add client updates for this day
+      const daysClientUpdates = filteredClientUpdates.filter(update => {
+        const updateDate = new Date(update.update_date);
+        return updateDate.getFullYear() === date.getFullYear() &&
+               updateDate.getMonth() === date.getMonth() &&
+               updateDate.getDate() === date.getDate();
+      });
+
+      // Add schedule items for this day
+      const daysScheduleItems = filteredScheduleItems.filter(item => {
+        const d = new Date(date); d.setHours(0, 0, 0, 0);
+        const s = new Date(item.start_date); s.setHours(0, 0, 0, 0);
+        const e = new Date(item.end_date); e.setHours(23, 59, 59, 999);
+        return d >= s && d <= e;
+      });
+
+      // Convert client updates to TaskBar format
+      const clientUpdateTasks: TaskBar[] = daysClientUpdates.map(update => ({
+        id: update.id,
+        name: `Client Update - ${clientUpdateUtils.getProgressStatusLabel(update.progress_status)}`,
+        projectId: update.job_id,
+        projectName: 'Current Job',
+        startDate: new Date(update.update_date),
+        endDate: new Date(update.update_date),
+        category: 'client_update' as TaskCategory,
+        data: update,
+      }));
+
+      // Convert schedule items to TaskBar format
+      const scheduleItemTasks: TaskBar[] = daysScheduleItems.map(item => ({
+        id: item.id,
+        name: item.title,
+        projectId: item.job_id,
+        projectName: 'Schedule Item',
+        startDate: new Date(item.start_date),
+        endDate: new Date(item.end_date),
+        category: 'other' as TaskCategory,
+        data: item, // Store schedule item data
+      }));
+
+      const allDayEvents = [...daysTasks, ...clientUpdateTasks, ...scheduleItemTasks];
 
       days.push(
         <div key={day} className={cn("h-32 p-2 border-r border-b border-sidebar-border relative group transition-colors hover:bg-muted/10", isToday && "bg-blue-50/30")}>
@@ -135,41 +363,64 @@ export default function SchedulePage() {
           </div>
 
           <div className="space-y-1 overflow-y-auto max-h-[calc(100%-2rem)]">
-            {daysTasks.map((task, i) => {
-              // Determine if this is the start of the task bar (for valid border radius)
-              const d = new Date(date); d.setHours(0, 0, 0, 0);
-              const s = new Date(task.startDate); s.setHours(0, 0, 0, 0);
-              const isStart = d.getTime() === s.getTime();
-              const isFirstInRow = (day === 1) || (startOffset + day - 1) % 7 === 0; // If it's the first day of the week
-
-              const styles = {
-                drafting: "bg-purple-600 border-purple-700",
-                extension: "bg-teal-500 border-teal-600",
-                other: "bg-yellow-500 border-yellow-600"
-              };
-
+            {allDayEvents.map((task) => {
+              // Type guards for different data types
+              const isClientUpdate = task.category === 'client_update' && task.data && 'executive_summary' in task.data;
+              const isScheduleItem = task.category === 'other' && task.data && 'status' in task.data;
+              const scheduleItemStatus = isScheduleItem ? (task.data as ScheduleItem).status : undefined;
+              
               return (
                 <TooltipProvider key={task.id}>
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <div
                         className={cn(
-                          "text-[10px] items-center px-1.5 py-0.5 rounded text-white truncate cursor-pointer shadow-sm hover:opacity-90 transition-opacity",
-                          styles[task.category],
-                          // Visual fix for spanning tasks:
-                          // If it's a continuing task from yesterday and NOT the start of the row, remove left radius
-                          // Actually, grid makes this hard without absolute pos. 
-                          // Simplified: Just render a block for now. The "span" effect is strictly visual per cell.
+                          "text-[10px] items-center px-1.5 py-0.5 rounded text-white truncate cursor-pointer shadow-sm hover:opacity-90 transition-opacity flex gap-1",
+                          getTaskColor(task.category, scheduleItemStatus)
                         )}
+                        onClick={() => {
+                          if (isClientUpdate) {
+                            handleViewUpdate(task.data as ClientUpdate);
+                          } else if (isScheduleItem) {
+                            handleViewScheduleItem(task.data as ScheduleItem);
+                          }
+                        }}
                       >
-                        <span className="font-semibold">{task.name}</span>
+                        {isClientUpdate && <FileText className="h-3 w-3" />}
+                        <span className="font-semibold truncate">{task.name}</span>
                       </div>
                     </TooltipTrigger>
                     <TooltipContent>
                       <div className="text-xs pt-1">
                         <p className="font-bold">{task.name}</p>
-                        <p className="text-muted-foreground">{task.project}</p>
-                        <p className="mt-1">{task.startDate.toLocaleDateString()} - {task.endDate.toLocaleDateString()}</p>
+                        {isClientUpdate && (
+                          <>
+                            <p className="text-muted-foreground mt-1">
+                              {(task.data as ClientUpdate).executive_summary.substring(0, 100)}
+                              {(task.data as ClientUpdate).executive_summary.length > 100 ? '...' : ''}
+                            </p>
+                            <p className="mt-1 text-xs">Click to view details</p>
+                          </>
+                        )}
+                        {isScheduleItem && (
+                          <>
+                            <p className="text-muted-foreground mt-1">
+                              Status: {scheduleItemUtils.getStatusLabel(scheduleItemStatus!)}
+                            </p>
+                            {(task.data as ScheduleItem).description && (
+                              <p className="text-muted-foreground mt-1">
+                                {(task.data as ScheduleItem).description}
+                              </p>
+                            )}
+                            <p className="mt-1">{task.startDate.toLocaleDateString()} - {task.endDate.toLocaleDateString()}</p>
+                          </>
+                        )}
+                        {!isClientUpdate && !isScheduleItem && (
+                          <>
+                            <p className="text-muted-foreground">{task.projectName}</p>
+                            <p className="mt-1">{task.startDate.toLocaleDateString()} - {task.endDate.toLocaleDateString()}</p>
+                          </>
+                        )}
                       </div>
                     </TooltipContent>
                   </Tooltip>
@@ -190,10 +441,9 @@ export default function SchedulePage() {
     return days;
   };
 
-  const monthYearString = currentDate.toLocaleString('default', { month: 'long', year: 'numeric' });
   const selectValue = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`;
 
-  return (
+  const renderScheduleContent = () => (
     <div className="space-y-6 animate-fade-in max-w-7xl mx-auto pb-10">
       {/* 1. Header */}
       <div className="flex flex-col md:flex-row justify-between md:items-center gap-4">
@@ -204,40 +454,34 @@ export default function SchedulePage() {
           </div>
           <p className="text-muted-foreground mt-1">View and track project timelines</p>
         </div>
+      </div>
 
-        {/* 2. Controls */}
-        <div className="flex flex-col sm:flex-row items-center gap-4 bg-card p-2 rounded-xl shadow-sm border">
-          {/* Nav Buttons */}
-          <div className="flex items-center gap-1">
-            <Button variant="ghost" size="icon" onClick={navigation.prevMonth}>
-              <ChevronLeft size={18} />
-            </Button>
-            <Button variant="outline" size="sm" onClick={navigation.today}>
-              Today
-            </Button>
-            <Button variant="ghost" size="icon" onClick={navigation.nextMonth}>
-              <ChevronRight size={18} />
-            </Button>
+      {/* 2. Controls */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3 bg-card p-3 rounded-xl shadow-sm border">
+        {/* Left: Today */}
+        <div className="flex items-center justify-start">
+          <Button variant="outline" size="sm" onClick={navigation.today}>
+            Today
+          </Button>
+        </div>
+
+        {/* Center: Prev / Month-Year / Next */}
+        <div className="flex items-center justify-center gap-2">
+          <Button variant="ghost" size="icon" onClick={navigation.prevMonth}>
+            <ChevronLeft size={18} />
+          </Button>
+          <div className="text-sm font-semibold text-foreground min-w-[170px] text-center">
+            {currentDate.toLocaleString('default', { month: 'long', year: 'numeric' })}
           </div>
+          <Button variant="ghost" size="icon" onClick={navigation.nextMonth}>
+            <ChevronRight size={18} />
+          </Button>
+        </div>
 
-          <div className="h-6 w-px bg-border hidden sm:block"></div>
-
-          {/* Date Picker */}
-          <div className="flex items-center gap-2">
-            <CalendarIcon size={16} className="text-muted-foreground" />
-            <input
-              type="month"
-              value={selectValue}
-              onChange={(e) => navigation.selectMonth(e.target.value)}
-              className="bg-transparent text-sm font-medium focus:outline-none cursor-pointer"
-            />
-          </div>
-
-          <div className="h-6 w-px bg-border hidden sm:block"></div>
-
-          {/* Project Filter */}
+        {/* Right: Filter + Date picker */}
+        <div className="flex items-center justify-end gap-2">
           <Select value={selectedProject} onValueChange={setSelectedProject}>
-            <SelectTrigger className="w-[180px] border-none bg-transparent shadow-none px-2 h-8">
+            <SelectTrigger className="w-[200px]">
               <div className="flex items-center gap-2">
                 <Filter size={14} className="text-muted-foreground" />
                 <SelectValue placeholder="All Projects" />
@@ -246,44 +490,123 @@ export default function SchedulePage() {
             <SelectContent>
               <SelectItem value="all">All Projects</SelectItem>
               {projects.map((p) => (
-                <SelectItem key={p.id} value={p.title}>{p.title}</SelectItem>
+                <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
               ))}
             </SelectContent>
           </Select>
+
+          <div className="hidden lg:flex items-center gap-2">
+            <CalendarIcon size={16} className="text-muted-foreground" />
+            <input
+              type="month"
+              value={selectValue}
+              onChange={(e) => navigation.selectMonth(e.target.value)}
+              className="bg-transparent text-sm font-medium focus:outline-none cursor-pointer border rounded-md px-2 py-1"
+            />
+          </div>
         </div>
       </div>
 
-      {/* 3. Calendar Grid */}
-      <Card className="overflow-hidden border-sidebar-border shadow-md">
-        {/* Weekday Header */}
-        <div className="grid grid-cols-7 border-b border-sidebar-border bg-muted/40">
-          {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
-            <div key={day} className="py-2.5 text-center text-sm font-semibold text-muted-foreground border-r border-sidebar-border last:border-0">
-              {day}
+      {/* 3. Calendar Grid or Gantt View */}
+      {showGanttView ? (
+        <GanttChart 
+          scheduleItems={scheduleItems}
+          onTaskClick={(item) => {
+            setSelectedScheduleItem(item);
+            setTaskModalMode('view');
+            setIsTaskModalOpen(true);
+          }}
+        />
+      ) : (
+        <Card className="overflow-hidden border-sidebar-border shadow-md">
+          {/* Weekday Header */}
+          <div className="grid grid-cols-7 border-b border-sidebar-border bg-muted/40">
+            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
+              <div key={day} className="py-2.5 text-center text-sm font-semibold text-muted-foreground border-r border-sidebar-border last:border-0">
+                {day}
+              </div>
+            ))}
+          </div>
+
+          {/* Days Grid */}
+          {isLoading ? (
+            <div className="grid grid-cols-7 bg-background">
+              {Array.from({ length: 42 }).map((_, idx) => (
+                <div key={idx} className="h-32 p-2 border-r border-b border-sidebar-border">
+                  <Skeleton className="h-5 w-7 mb-3" />
+                  <Skeleton className="h-3 w-full mb-2" />
+                  <Skeleton className="h-3 w-3/4" />
+                </div>
+              ))}
             </div>
-          ))}
+          ) : (
+            <div className="grid grid-cols-7 bg-background">
+              {renderCalendarDays()}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* Empty States */}
+      {!isLoading && !hasSchedulesForSelectedProject && (
+        <div className="text-center py-10 bg-muted/20 border border-dashed rounded-lg">
+          {selectedProject === 'all' ? (
+            <>
+              <p className="font-semibold text-foreground">No schedules have been created yet.</p>
+              <p className="text-sm text-muted-foreground mt-1">
+                Schedules will appear here once they are added to a project.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="font-semibold text-foreground">This project has no schedules yet.</p>
+              <p className="text-sm text-muted-foreground mt-1">
+                Try selecting another project or switch back to All Projects.
+              </p>
+            </>
+          )}
         </div>
-        {/* Days Grid */}
-        <div className="grid grid-cols-7 bg-background">
-          {renderCalendarDays()}
-        </div>
-      </Card>
+      )}
 
       {/* Legend */}
       <div className="flex flex-wrap gap-4 text-sm text-muted-foreground justify-center">
         <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded bg-purple-600"></div>
-          <span>Drafting</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded bg-teal-500"></div>
-          <span>Extension</span>
-        </div>
-        <div className="flex items-center gap-2">
           <div className="w-3 h-3 rounded bg-yellow-500"></div>
-          <span>Other</span>
+          <span>Pending</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="w-3 h-3 rounded bg-blue-600"></div>
+          <span>In Progress / Client Update</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="w-3 h-3 rounded bg-green-600"></div>
+          <span>Completed</span>
         </div>
       </div>
+
+      {/* Client Update Modal */}
+      {(job_id || selectedProject !== 'all') && (
+        <ClientUpdateModal
+          isOpen={isModalOpen}
+          onClose={handleModalClose}
+          jobId={job_id || selectedProject}
+          update={selectedUpdate}
+          onSuccess={handleModalSuccess}
+        />
+      )}
+
+      {/* Task Detail Modal */}
+      <TaskDetailModal
+        isOpen={isTaskModalOpen}
+        onClose={handleTaskModalClose}
+        task={selectedScheduleItem}
+        jobId={job_id || (selectedProject !== 'all' ? selectedProject : '')}
+        mode={taskModalMode}
+        onSuccess={handleTaskModalSuccess}
+        onEdit={handleEditScheduleItem}
+      />
     </div>
   );
+
+  return renderScheduleContent();
 }

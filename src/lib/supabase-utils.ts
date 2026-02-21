@@ -61,6 +61,8 @@ export const supabaseUtils = {
   },
 
   // Fetch jobs
+  // DEPRECATED: Use jobMembershipUtils.fetchAccessibleJobs instead
+  // This function now respects job membership via RLS
   fetchJobs: async () => {
     try {
       const { data, error } = await supabase
@@ -72,6 +74,7 @@ export const supabaseUtils = {
         .order('created_at', { ascending: false });
 
       if (error) throw error;
+      // RLS will automatically filter based on job membership
       return data as Job[];
     } catch (error) {
       console.error('Error fetching jobs:', error);
@@ -103,7 +106,7 @@ export const supabaseUtils = {
         .from('daily_logs')
         .select(`
           *,
-          user:users(name, role)
+          user:users!daily_logs_user_id_fkey(name, role)
         `)
         .eq('job_id', jobId)
         .order('date', { ascending: false });
@@ -123,7 +126,7 @@ export const supabaseUtils = {
         .from('daily_logs')
         .select(`
           *,
-          user:users(name, role),
+          user:users!daily_logs_user_id_fkey(name, role),
           job:jobs(title, client)
         `)
         .eq('id', logId)
@@ -155,6 +158,8 @@ export const supabaseUtils = {
   },
   
   // Create job
+  // DEPRECATED: Use jobMembershipUtils.createJobWithMembership instead
+  // This ensures the creator is auto-assigned via trigger
   createJob: async (jobData: any) => {
     try {
       const { data, error } = await supabase
@@ -164,6 +169,8 @@ export const supabaseUtils = {
         .single();
 
       if (error) throw error;
+      // Note: The database trigger auto_assign_job_creator will automatically
+      // assign the creator to the job_members table
       return data;
     } catch (error) {
       console.error('Error creating job:', error);
@@ -196,7 +203,7 @@ export const supabaseUtils = {
         .from('daily_logs')
         .select(`
           *,
-          user:users(name, role),
+          user:users!daily_logs_user_id_fkey(name, role),
           job:jobs(title)
         `)
         .order('created_at', { ascending: false })
@@ -383,7 +390,7 @@ export const supabaseUtils = {
         .from('log_comments')
         .select(`
           *,
-          user:users(name, role)
+          user:users!log_comments_user_id_fkey(name, role)
         `)
         .eq('log_id', logId)
         .order('created_at', { ascending: false });
@@ -404,7 +411,7 @@ export const supabaseUtils = {
         .insert([commentData])
         .select(`
           *,
-          user:users(name, role)
+          user:users!log_comments_user_id_fkey(name, role)
         `)
         .single();
 

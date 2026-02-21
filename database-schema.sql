@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS daily_logs (
   status VARCHAR(50) DEFAULT 'draft',
   approved_by UUID REFERENCES users(id),
   approved_at TIMESTAMP WITH TIME ZONE,
-  log_type VARCHAR(50) DEFAULT 'general', -- Added to differentiate log types
+  log_type VARCHAR(50) DEFAULT 'general', 
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -74,8 +74,9 @@ CREATE TABLE IF NOT EXISTS variation_orders (
   description TEXT,
   requested_by UUID REFERENCES users(id) ON DELETE SET NULL,
   reviewed_by UUID REFERENCES users(id) ON DELETE SET NULL,
-  status VARCHAR(50) DEFAULT 'pending', -- pending, accepted, rejected
+  status VARCHAR(50) DEFAULT 'pending', 
   amount DECIMAL(10, 2),
+  review_comment TEXT, -- Comment provided by the reviewer (Client) when accepting or declining
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
@@ -85,7 +86,7 @@ CREATE TABLE IF NOT EXISTS gantt_charts (
   id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
   job_id UUID REFERENCES jobs(id) ON DELETE CASCADE,
   name VARCHAR(255) NOT NULL,
-  data JSONB DEFAULT '{}', -- Stores gantt chart data
+  data JSONB DEFAULT '{}', 
   created_by UUID REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
@@ -105,6 +106,17 @@ CREATE TABLE IF NOT EXISTS log_attachments (
   id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
   log_id UUID REFERENCES daily_logs(id) ON DELETE CASCADE,
   file_url TEXT NOT NULL,
+  file_description_id UUID REFERENCES file_descriptions(id),
+  file_name VARCHAR(255),
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- 9. file_descriptions table
+CREATE TABLE IF NOT EXISTS file_descriptions (
+  id UUID DEFAULT uuid_generate_v4() PRIMARY KEY,
+  description TEXT,
+  category VARCHAR(100),  -- e.g., 'photo', 'document', 'drawing'
+  created_by UUID REFERENCES users(id),
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
 );
 
@@ -117,6 +129,7 @@ ALTER TABLE variation_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE gantt_charts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE log_comments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE log_attachments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE file_descriptions ENABLE ROW LEVEL SECURITY;
 
 -- RLS Policies
 
@@ -198,12 +211,19 @@ USING (
   log_type = 'general'
   OR 
   -- Sub-Contractor logs: visible to Project Coordinator and Main-Contractor
-  (log_type = 'sub-contractor' AND 
+  (log_type = 'subcon_log' AND 
    (SELECT role FROM users WHERE id = auth.uid()) IN ('Project Coordinator', 'Main-Contractor'))
   OR
+  -- Sub-Contractor can view their own SubCon logs
+  (log_type = 'subcon_log' AND auth.uid() = user_id)
+  OR
   -- Client logs: visible to Client and Main-Contractor
-  (log_type = 'client' AND 
+  (log_type = 'client_log' AND 
    (SELECT role FROM users WHERE id = auth.uid()) IN ('Client', 'Main-Contractor'))
+  OR
+  -- Project Coordinator can view client logs
+  (log_type = 'client_log' AND 
+   (SELECT role FROM users WHERE id = auth.uid()) = 'Project Coordinator')
 );
 
 -- Users can create their own daily logs
@@ -221,14 +241,14 @@ CREATE POLICY "Sub-Contractors can create sub-contractor logs" ON daily_logs
 FOR INSERT TO authenticated
 WITH CHECK (auth.uid() = user_id AND 
          (SELECT role FROM users WHERE id = auth.uid()) = 'Sub-Contractor' AND
-         log_type = 'sub-contractor');
+         log_type = 'subcon_log');
 
 -- CLIENT LOGS: Only Project Coordinators can create these
 CREATE POLICY "Project Coordinators can create client logs" ON daily_logs
 FOR INSERT TO authenticated
 WITH CHECK (auth.uid() = user_id AND 
          (SELECT role FROM users WHERE id = auth.uid()) = 'Project Coordinator' AND
-         log_type = 'client');
+         log_type = 'client_log');
 
 -- VARIATION ORDERS POLICIES (Process 3)
 -- Drop existing policies if they exist
@@ -256,7 +276,7 @@ USING ((SELECT role FROM users WHERE id = auth.uid()) = 'Main-Contractor');
 CREATE POLICY "Client can review variation orders" ON variation_orders
 FOR UPDATE TO authenticated
 USING ((SELECT role FROM users WHERE id = auth.uid()) = 'Client')
-WITH CHECK (status IN ('accepted', 'rejected')); -- Only allow status changes to accepted/rejected
+WITH CHECK (status IN ('accepted', 'rejected')); 
 
 -- GANTT CHARTS POLICIES (Process 6)
 -- Drop existing policies if they exist
@@ -295,12 +315,19 @@ USING (
       dl.log_type = 'general'
       OR 
       -- Sub-Contractor logs: visible to Project Coordinator and Main-Contractor
-      (dl.log_type = 'sub-contractor' AND 
+      (dl.log_type = 'subcon_log' AND 
        (SELECT role FROM users WHERE id = auth.uid()) IN ('Project Coordinator', 'Main-Contractor'))
       OR
+      -- Sub-Contractor can view comments on their own logs
+      (dl.log_type = 'subcon_log' AND dl.user_id = auth.uid())
+      OR
       -- Client logs: visible to Client and Main-Contractor
-      (dl.log_type = 'client' AND 
+      (dl.log_type = 'client_log' AND 
        (SELECT role FROM users WHERE id = auth.uid()) IN ('Client', 'Main-Contractor'))
+      OR
+      -- Project Coordinator can view comments on client logs
+      (dl.log_type = 'client_log' AND 
+       (SELECT role FROM users WHERE id = auth.uid()) = 'Project Coordinator')
     )
   )
 );
@@ -316,11 +343,14 @@ WITH CHECK (
       dl.log_type = 'general'
       OR 
       -- Sub-Contractor logs: Project Coordinator and Main-Contractor can comment
-      (dl.log_type = 'sub-contractor' AND 
+      (dl.log_type = 'subcon_log' AND 
        (SELECT role FROM users WHERE id = auth.uid()) IN ('Project Coordinator', 'Main-Contractor'))
       OR
+      -- Sub-Contractor can comment on their own logs
+      (dl.log_type = 'subcon_log' AND dl.user_id = auth.uid())
+      OR
       -- Client logs: Client and Main-Contractor can comment
-      (dl.log_type = 'client' AND 
+      (dl.log_type = 'client_log' AND 
        (SELECT role FROM users WHERE id = auth.uid()) IN ('Client', 'Main-Contractor'))
     )
   )
@@ -352,12 +382,73 @@ USING (
       dl.log_type = 'general'
       OR 
       -- Sub-Contractor logs: Project Coordinator and Main-Contractor can access
-      (dl.log_type = 'sub-contractor' AND 
+      (dl.log_type = 'subcon_log' AND 
        (SELECT role FROM users WHERE id = auth.uid()) IN ('Project Coordinator', 'Main-Contractor'))
       OR
+      -- Sub-Contractor can access their own log attachments
+      (dl.log_type = 'subcon_log' AND dl.user_id = auth.uid())
+      OR
       -- Client logs: Client and Main-Contractor can access
-      (dl.log_type = 'client' AND 
+      (dl.log_type = 'client_log' AND 
        (SELECT role FROM users WHERE id = auth.uid()) IN ('Client', 'Main-Contractor'))
+      OR
+      -- Project Coordinator can access client log attachments
+      (dl.log_type = 'client_log' AND 
+       (SELECT role FROM users WHERE id = auth.uid()) = 'Project Coordinator')
     )
   )
 );
+
+
+-- FILE DESCRIPTIONS POLICIES
+-- Users can view descriptions for files they can access
+CREATE POLICY "Users can view file descriptions for accessible logs"
+  ON file_descriptions
+  FOR SELECT
+  USING (
+    EXISTS (
+      SELECT 1 FROM log_attachments la
+      JOIN daily_logs dl ON la.log_id = dl.id
+      WHERE la.file_description_id = file_descriptions.id
+      AND (
+        -- Main-Contractor can see all logs in their group
+        (auth.jwt() ->> 'role' = 'Main-Contractor' AND dl.job_id IN (
+          SELECT id FROM jobs WHERE group_id = (
+            SELECT group_id FROM users WHERE id = auth.uid()
+          )
+        ))
+        -- Project Coordinator can see all SubCon_Logs and Client_Logs in their group
+        OR (auth.jwt() ->> 'role' = 'Project Coordinator' AND dl.log_type IN ('subcon_log', 'client_log') AND dl.job_id IN (
+          SELECT id FROM jobs WHERE group_id = (
+            SELECT group_id FROM users WHERE id = auth.uid()
+          )
+        ))
+        -- Sub-Contractor can see own SubCon_Logs
+        OR (auth.jwt() ->> 'role' = 'Sub-Contractor' AND dl.log_type = 'subcon_log' AND dl.user_id = auth.uid())
+        -- Client can see Client_Logs in their group
+        OR (auth.jwt() ->> 'role' = 'Client' AND dl.log_type = 'client_log' AND dl.job_id IN (
+          SELECT id FROM jobs WHERE group_id = (
+            SELECT group_id FROM users WHERE id = auth.uid()
+          )
+        ))
+      )
+    )
+  );
+
+-- Users can create descriptions for their uploads
+CREATE POLICY "Users can create file descriptions"
+  ON file_descriptions
+  FOR INSERT
+  WITH CHECK (created_by = auth.uid());
+
+-- Users can update their own descriptions
+CREATE POLICY "Users can update own file descriptions"
+  ON file_descriptions
+  FOR UPDATE
+  USING (created_by = auth.uid())
+  WITH CHECK (created_by = auth.uid());
+
+-- Create indexes for better query performance
+CREATE INDEX IF NOT EXISTS idx_file_descriptions_created_by ON file_descriptions(created_by);
+CREATE INDEX IF NOT EXISTS idx_log_attachments_file_description_id ON log_attachments(file_description_id);
+CREATE INDEX IF NOT EXISTS idx_log_attachments_log_id ON log_attachments(log_id);

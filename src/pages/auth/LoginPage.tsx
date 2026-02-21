@@ -1,27 +1,27 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Mail, Lock, Eye, EyeOff } from "lucide-react";
+import { Mail, Lock, Eye, EyeOff, AlertCircle, HardHat, UserX } from "lucide-react";
 import { AuthLayout } from "@/components/layout/AuthLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useAuth } from "@/contexts/AuthContext";
 import { supabase } from "@/lib/supabase";
+import { getRoleHomeRoute } from "@/lib/roleRedirect";
+import type { UserProfile } from "@/contexts/AuthContext";
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { user, authReady } = useAuth();
+
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [formData, setFormData] = useState({
-    email: "",
-    password: "",
-    rememberMe: false,
-  });
+  const [formData, setFormData] = useState({ email: "", password: "", rememberMe: false });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [loginError, setLoginError] = useState<string | null>(null);
+  // Separate state for the "no account" case — rendered with a distinct UI
+  const [noAccountError, setNoAccountError] = useState(false);
 
+  // ── Validation ────────────────────────────────────────────────────
   const validateForm = () => {
     const newErrors: Record<string, string> = {};
     if (!formData.email) {
@@ -38,188 +38,208 @@ export default function LoginPage() {
     return Object.keys(newErrors).length === 0;
   };
 
+  // ── Submit ────────────────────────────────────────────────────────
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateForm()) return;
-
-    if (loading) return;
+    if (!validateForm() || loading) return;
 
     setLoading(true);
     setLoginError(null);
-
-    console.log("Login flow started");
+    setNoAccountError(false);
 
     try {
-      console.log("Calling supabase.auth.signInWithPassword...");
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Login request timed out. Please check your network.")), 60000)
+      );
 
-      // Create a timeout promise that rejects after 60 seconds (increased from 15s)
-      const timeoutPromise = new Promise<{ data: any; error: any }>((_, reject) => {
-        setTimeout(() => reject(new Error('Login request timed out. Please check your network connection.')), 60000);
-      });
-
-      // Race the actual login against the timeout
-      const { error } = await Promise.race([
+      // 1. Authenticate with Supabase Auth
+      const { data, error } = await Promise.race([
         supabase.auth.signInWithPassword({
           email: formData.email,
           password: formData.password,
         }),
-        timeoutPromise
-      ]) as any;
-
-      console.log("Supabase call finished. Error:", error);
+        timeoutPromise,
+      ]) as Awaited<ReturnType<typeof supabase.auth.signInWithPassword>>;
 
       if (error) {
         if (error.message.includes("Email not confirmed")) {
           setLoginError("Please verify your email address before logging in. Check your inbox for the verification link.");
+        } else if (error.message.includes("Invalid login credentials")) {
+          setLoginError("Invalid email or password. Please try again.");
         } else {
-          setLoginError(error.message || "Invalid email or password");
+          setLoginError(error.message || "Invalid credentials.");
         }
-      } else {
-        console.log("Login successful at Supabase level");
+        return;
       }
 
-      // On success, the onAuthStateChange listener in AuthContext will handle
-      // setting the user and the useEffect below will navigate.
-    } catch (error: any) {
-      console.error("Login unexpected error:", error);
-      setLoginError(error.message || "An unexpected error occurred. Please try again.");
+      if (!data?.session?.user) {
+        setLoginError("Authentication failed. Please try again.");
+        return;
+      }
+
+      // 2. Check that this user exists in public.users (admin-provisioned accounts only)
+      const { data: profile, error: profileError } = await supabase
+        .from("users")
+        .select("role")
+        .eq("id", data.session.user.id)
+        .maybeSingle(); // null = not found (no error thrown)
+
+      if (profileError) {
+        // DB error — sign out and surface it
+        await supabase.auth.signOut();
+        setLoginError("Unable to verify your account. Please try again or contact your administrator.");
+        return;
+      }
+
+      if (!profile) {
+        // Auth succeeded but no public.users row → account not provisioned
+        await supabase.auth.signOut();
+        setNoAccountError(true);   // ← triggers the special banner below
+        return;
+      }
+
+      // 3. Role-based redirect
+      const userRole = profile.role as UserProfile["role"];
+      const destination = getRoleHomeRoute(userRole);
+      navigate(destination, { replace: true });
+
+    } catch (err: any) {
+      setLoginError(err.message || "An unexpected error occurred. Please try again.");
     } finally {
-      console.log("Login finally block reached. Resetting loading state.");
       setLoading(false);
     }
   };
 
-  // Effect to handle navigation after login when user is set
-  useEffect(() => {
-    // Only redirect if auth is ready and user is logged in.
-    if (authReady && user) {
-      console.log('User authenticated, navigating to dashboard');
-      navigate("/dashboard", { replace: true });
-    }
-  }, [user, authReady, navigate]);
-
-  const handleDemoLogin = () => {
-    setFormData({
-      email: "demo@rnexpro.com",
-      password: "password123",
-      rememberMe: true,
-    });
-  };
 
   return (
-    <AuthLayout title="Welcome back" subtitle="Sign in to your account to continue">
-      <form onSubmit={handleSubmit} className="space-y-6">
+    <AuthLayout
+      title="Welcome back"
+      subtitle="Sign in to your RNEXPRO account to continue"
+    >
+      {/* ── No-account exception banner ───────────────────────────────── */}
+      {noAccountError && (
+        <div className="mb-6 rounded-xl border border-warning/40 bg-warning/10 p-4">
+          <div className="flex items-start gap-3">
+            <UserX size={20} className="flex-shrink-0 text-warning mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-warning mb-0.5">
+                Account not found in the system
+              </p>
+              <p className="text-xs text-warning/80 leading-relaxed">
+                Your login credentials are valid, but you have not been granted
+                access to RNEXPRO yet.{" "}
+                <span className="font-medium">
+                  Please contact your administrator to have your account set up.
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Generic error banner ─────────────────────────────────────── */}
+      {loginError && (
+        <div className="flex items-start gap-3 bg-destructive/10 border border-destructive/30 rounded-lg p-4 mb-6">
+          <AlertCircle size={16} className="flex-shrink-0 text-destructive mt-0.5" />
+          <p className="text-sm text-destructive">{loginError}</p>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-5" noValidate>
         {/* Email */}
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <Label htmlFor="email">
             Email address <span className="text-destructive">*</span>
           </Label>
           <Input
             id="email"
             type="email"
-            placeholder="Enter your email"
-            icon={<Mail size={16} />}
+            placeholder="you@company.com"
+            icon={<Mail size={15} />}
             value={formData.email}
-            onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+            onChange={(e) => {
+              setFormData((f) => ({ ...f, email: e.target.value }));
+              if (errors.email) setErrors((err) => ({ ...err, email: "" }));
+            }}
             error={!!errors.email}
+            autoComplete="email"
+            autoFocus
           />
-          {errors.email && (
-            <p className="text-sm text-destructive">{errors.email}</p>
-          )}
+          {errors.email && <p className="text-xs text-destructive">{errors.email}</p>}
         </div>
 
         {/* Password */}
-        <div className="space-y-2">
-          <Label htmlFor="password">
-            Password <span className="text-destructive">*</span>
-          </Label>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between">
+            <Label htmlFor="password">
+              Password <span className="text-destructive">*</span>
+            </Label>
+            <Link
+              to="/forgot-password"
+              className="text-xs text-accent hover:text-accent/80 transition-colors font-medium"
+              tabIndex={-1}
+            >
+              Forgot password?
+            </Link>
+          </div>
           <div className="relative">
             <Input
               id="password"
               type={showPassword ? "text" : "password"}
-              placeholder="Enter your password"
-              icon={<Lock size={16} />}
+              placeholder="••••••••"
+              icon={<Lock size={15} />}
               value={formData.password}
-              onChange={(e) =>
-                setFormData({ ...formData, password: e.target.value })
-              }
+              onChange={(e) => {
+                setFormData((f) => ({ ...f, password: e.target.value }));
+                if (errors.password) setErrors((err) => ({ ...err, password: "" }));
+              }}
               error={!!errors.password}
+              autoComplete="current-password"
             />
             <button
               type="button"
-              onClick={() => setShowPassword(!showPassword)}
+              tabIndex={-1}
+              onClick={() => setShowPassword((v) => !v)}
               className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+              aria-label={showPassword ? "Hide password" : "Show password"}
             >
-              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
             </button>
           </div>
-          {errors.password && (
-            <p className="text-sm text-destructive">{errors.password}</p>
-          )}
+          {errors.password && <p className="text-xs text-destructive">{errors.password}</p>}
         </div>
 
-        {/* Remember me & Forgot password */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Checkbox
-              id="remember"
-              checked={formData.rememberMe}
-              onCheckedChange={(checked) =>
-                setFormData({ ...formData, rememberMe: checked as boolean })
-              }
-            />
-            <Label htmlFor="remember" className="text-sm font-normal cursor-pointer">
-              Remember me
-            </Label>
-          </div>
-          <Link
-            to="/forgot-password"
-            className="text-sm text-accent hover:text-accent/80 transition-colors"
-          >
-            Forgot password?
-          </Link>
+        {/* Remember me */}
+        <div className="flex items-center gap-2 pt-1">
+          <Checkbox
+            id="remember"
+            checked={formData.rememberMe}
+            onCheckedChange={(checked) =>
+              setFormData((f) => ({ ...f, rememberMe: checked as boolean }))
+            }
+          />
+          <Label htmlFor="remember" className="text-sm font-normal cursor-pointer text-muted-foreground">
+            Keep me signed in
+          </Label>
         </div>
 
-        {/* Submit button */}
+        {/* Submit */}
         <Button
           type="submit"
           variant="accent"
           size="xl"
-          className="w-full"
+          className="w-full mt-2"
           loading={loading}
         >
+          {!loading && <HardHat size={17} />}
           Sign in
         </Button>
 
-        {/* Demo login */}
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          className="w-full"
-          onClick={handleDemoLogin}
-        >
-          Use Demo Credentials
-        </Button>
-
-        {/* Register link */}
-        <p className="text-center text-sm text-muted-foreground">
-          Don't have an account?{" "}
-          <Link
-            to="/register"
-            className="text-accent hover:text-accent/80 font-medium transition-colors"
-          >
-            Create account
-          </Link>
+        {/* Admin note */}
+        <p className="text-center text-xs text-muted-foreground pt-1">
+          Access is provisioned by your administrator.
         </p>
       </form>
-
-      {/* Login Error Message */}
-      {loginError && (
-        <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-4 mt-6">
-          <p className="text-destructive font-medium">{loginError}</p>
-        </div>
-      )}
     </AuthLayout>
   );
 }

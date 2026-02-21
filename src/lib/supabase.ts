@@ -9,7 +9,10 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,
-    detectSessionInUrl: true
+    detectSessionInUrl: true,
+    storage: window.localStorage,
+    storageKey: 'rnexpro-auth-token',
+    flowType: 'pkce'
   }
 });
 
@@ -87,10 +90,15 @@ export type DailyLog = {
   approved_at?: string;
   created_at: string;
   updated_at: string;
-  log_type: 'subcon' | 'client' | 'general'; // Strict types
+  log_type: 'subcon_log' | 'client_log' | 'general';
   work_done?: string; // New
   work_pending?: string; // New
   progress_status?: 'On Track' | 'Delayed'; // New
+  scope?: number[]; // Scope tracking
+  other_scope?: string; // Other scope description
+  viewed_by?: string[]; // Array of user IDs who viewed this log
+  is_final?: boolean; // TRUE for Final_Daily_Log, FALSE for Working
+  parent_log_id?: string; // Links Final_Daily_Log to Working version
   user?: {
     name: string;
     role: string;

@@ -154,11 +154,22 @@ export default function JobCreationPage() {
         setLoading(true);
 
         try {
-            // 1. Validation
-            if (!formData.projectName || !formData.referenceNo || !formData.clientName) {
-                toast.error("Please fill in all required fields (Project Name, Ref No, Client Name)");
+            // 1. Validation - Requirements 5.1, 5.2
+            if (!formData.projectName || !formData.clientName || !formData.addressCity || !formData.startDate || !formData.endDate) {
+                toast.error("Please fill in all required fields: Project Name, Client Name, Location (City), Start Date, and End Date");
                 setLoading(false);
                 return;
+            }
+
+            // Validate end_date is after start_date - Requirements 5.2
+            if (formData.startDate && formData.endDate) {
+                const startDate = new Date(formData.startDate);
+                const endDate = new Date(formData.endDate);
+                if (endDate <= startDate) {
+                    toast.error("End date must be after start date");
+                    setLoading(false);
+                    return;
+                }
             }
 
             let projectFileUrl = "";
@@ -186,6 +197,9 @@ export default function JobCreationPage() {
             }
 
             // 3. Prepare Data
+            // Validate progress is 0-100 - Requirements 5.2
+            const progress = 0; // Default progress for new jobs
+
             const newJob = {
                 title: formData.projectName,
                 reference_no: formData.referenceNo,
@@ -209,7 +223,7 @@ export default function JobCreationPage() {
                 address_city: formData.addressCity,
                 address_postcode: formData.addressPostcode,
                 address_state: formData.addressState,
-                location: `${formData.addressCity || ''} ${formData.addressState || ''}`.trim(), // Fallback location string
+                location: `${formData.addressStreet || ''} ${formData.addressCity || ''} ${formData.addressState || ''}`.trim() || formData.addressCity, // Requirements 5.1 - location is required
 
                 // Properties
                 property_type: formData.propertyType,
@@ -218,17 +232,24 @@ export default function JobCreationPage() {
                 // Details
                 specification: formData.specification,
                 project_file_url: projectFileUrl,
-                access_control: accessList,
 
-                // Defautls
-                progress: 0,
+                // Access control JSONB (synced with job_members)
+                access_control: accessList.map(u => ({
+                    id: u.id,
+                    name: u.name,
+                    role: u.role,
+                    hasAccess: u.hasAccess
+                })),
+
+                // Defaults - Requirements 5.2
+                progress: progress, // Must be 0-100
                 team_size: 0,
                 total_logs: 0
             };
 
             console.log("Submitting Job Data:", newJob);
 
-            // 4. Insert into DB
+            // 4. Insert into DB (trigger auto-assigns creator to job_members)
             const { data, error } = await supabase
                 .from('jobs')
                 .insert([newJob])
@@ -238,7 +259,31 @@ export default function JobCreationPage() {
                 throw error;
             }
 
-            console.log("Job Created:", data);
+            const createdJob = data?.[0];
+            console.log("Job Created:", createdJob);
+
+            // 5. Assign selected users to job_members table
+            if (createdJob?.id) {
+                const usersToAssign = accessList.filter(u => u.hasAccess && u.id !== user?.id);
+                if (usersToAssign.length > 0) {
+                    const membersToInsert = usersToAssign.map(u => ({
+                        job_id: createdJob.id,
+                        user_id: u.id,
+                        role: u.role,
+                        assigned_by: user?.id
+                    }));
+
+                    const { error: membersError } = await supabase
+                        .from('job_members')
+                        .insert(membersToInsert);
+
+                    if (membersError) {
+                        console.error('Error assigning job members:', membersError);
+                        toast.warning('Job created, but some member assignments may have failed.');
+                    }
+                }
+            }
+
             setShowSuccessModal(true);
 
         } catch (error: any) {
@@ -372,12 +417,14 @@ export default function JobCreationPage() {
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6">
                                         <StandardInput
                                             label="Start Date"
+                                            required
                                             type="date"
                                             value={formData.startDate}
                                             onChange={(e: any) => setFormData({ ...formData, startDate: e.target.value })}
                                         />
                                         <StandardInput
                                             label="End Date"
+                                            required
                                             type="date"
                                             value={formData.endDate}
                                             onChange={(e: any) => setFormData({ ...formData, endDate: e.target.value })}
@@ -401,6 +448,7 @@ export default function JobCreationPage() {
                                         </div>
                                         <StandardInput
                                             label="City"
+                                            required
                                             placeholder="EXP: SHAH ALAM"
                                             value={formData.addressCity}
                                             onChange={(e: any) => setFormData({ ...formData, addressCity: e.target.value })}

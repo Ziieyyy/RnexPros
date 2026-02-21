@@ -83,12 +83,12 @@ export default function DailyLogHistoryPage() {
           author: log.user?.name || 'Unknown',
           role: log.user?.role || 'Worker',
           status: log.status,
-          logType: log.log_type as 'subcon' | 'client' | 'general', // Explicit Cast
+          logType: log.log_type as 'subcon_log' | 'client_log' | 'general',
           progressStatus: log.progress_status,
           weather: log.weather_condition ? `${log.weather_condition}, ${log.temperature || ''}` : 'N/A',
           workersOnSite: log.workers_on_site,
           // Show Work Done for SubCon, Summary for Client
-          summary: log.log_type === 'subcon' ? (log.work_done || log.summary) : log.summary,
+          summary: log.log_type === 'subcon_log' ? (log.work_done || log.summary) : log.summary,
         }));
 
         setDailyLogs(transformedLogs);
@@ -115,7 +115,7 @@ export default function DailyLogHistoryPage() {
   });
 
   const isMainContractor = user?.role === 'Main-Contractor';
-  const canCreateLog = !isMainContractor; // Only SubCon and Coordinator allowed
+  const canCreateLog = user?.role === 'Sub-Contractor' || user?.role === 'Project Coordinator';
 
   return (
     <div className="space-y-6 animate-fade-in">
@@ -197,32 +197,20 @@ export default function DailyLogHistoryPage() {
 
       {/* Logs Table */}
       {filteredLogs.length === 0 ? (
-        isMainContractor && dailyLogs.length === 0 ? (
-          // Main-Contractor Empty State (No Logs at all)
-          <div className="flex flex-col items-center justify-center py-16 px-4 text-center">
-            <div className="w-20 h-20 rounded-full bg-muted flex items-center justify-center mb-6">
-              <FileText size={36} className="text-muted-foreground" />
-            </div>
-            <h3 className="text-lg font-semibold text-foreground mb-2">
-              No Daily Logs Available
-            </h3>
-            <p className="text-muted-foreground max-w-sm mb-6">
-              Daily logs will appear here once Sub-Contractors submit site updates or Project Coordinators publish client reports.
-            </p>
-            <Button variant="accent" onClick={() => navigate('/jobs')}>
-              View Jobs
-            </Button>
-          </div>
-        ) : (
-          // Default Empty State (Or Search Empty)
+        dailyLogs.length === 0 ? (
           <EmptyState
-            type={dailyLogs.length === 0 ? "logs" : "search"} // Use 'search' type if we have logs but filter hid them
+            type="general"
+            title="No daily logs have been submitted for this job yet."
+            description={undefined}
             onAction={canCreateLog ? () => navigate(`/jobs/${jobId}/logs/add`) : undefined}
-            actionLabel={canCreateLog ? undefined : "Clear Search"}
-          // If we have logs but search results are empty, onAction should be clear search.
-          // If no logs, and CANNOT create logs (e.g. Client view), we should probably show 'Nothing here'.
-          // But existing EmptyState handles 'logs' type with 'Add Daily Log' button.
-          // We need to override action if canCreateLog is false.
+          />
+        ) : (
+          <EmptyState
+            type="search"
+            onAction={() => {
+              setSearchQuery("");
+              setStatusFilter("all");
+            }}
           />
         )
       ) : (
@@ -248,8 +236,8 @@ export default function DailyLogHistoryPage() {
                       onClick={() => navigate(`/daily-logs/${log.id}`)}
                     >
                       <TableCell>
-                        <Badge variant="outline" className={log.logType === 'subcon' ? "border-blue-200 text-blue-700 bg-blue-50" : "border-purple-200 text-purple-700 bg-purple-50"}>
-                          {log.logType === 'subcon' ? 'Site Report' : 'Client Update'}
+                        <Badge variant="outline" className={log.logType === 'subcon_log' ? "border-blue-200 text-blue-700 bg-blue-50" : "border-purple-200 text-purple-700 bg-purple-50"}>
+                          {log.logType === 'subcon_log' ? 'Site Report' : 'Client Update'}
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -273,7 +261,7 @@ export default function DailyLogHistoryPage() {
                       </TableCell>
                       <TableCell className="max-w-xs">
                         <div className="flex flex-col gap-1">
-                          {log.logType === 'client' && log.progressStatus && (
+                          {log.logType === 'client_log' && log.progressStatus && (
                             <Badge className={`w-fit ${log.progressStatus === 'Delayed' ? 'bg-destructive' : 'bg-green-600'}`}>
                               {log.progressStatus}
                             </Badge>

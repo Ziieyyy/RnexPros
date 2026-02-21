@@ -1,15 +1,12 @@
 import { useState, useEffect } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft,
   FileText,
   DollarSign,
   User,
-  Briefcase,
   Plus,
   Save,
   X,
-  Eye,
   Edit,
   Trash2
 } from "lucide-react";
@@ -18,17 +15,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Badge } from "@/components/ui/badge";
 import { AppModal } from "@/components/shared/AppModal";
 import { supabaseUtils } from "@/lib/supabase-utils";
 import { useAuth } from "@/contexts/AuthContext";
+import { JobContextValidator } from "@/components/shared/JobContextValidator";
+import { JobSelectionInterface } from "@/components/shared/JobSelectionInterface";
 
 interface VariationOrder {
   id: string;
@@ -36,9 +28,10 @@ interface VariationOrder {
   title: string;
   description: string;
   requested_by: string;
-  reviewed_by: string;
+  reviewed_by: string | null;
   status: 'pending' | 'accepted' | 'rejected';
   amount: number;
+  review_comment: string | null;
   created_at: string;
   updated_at: string;
   job?: {
@@ -52,12 +45,29 @@ interface VariationOrder {
   reviewed_by_user?: {
     name: string;
     role: string;
-  };
+  } | null;
 }
 
 export default function VariationOrderPage() {
-  const navigate = useNavigate();
-  const { jobId } = useParams();
+  const [searchParams] = useSearchParams();
+  const jobId = searchParams.get("job") || "";
+
+  return (
+    <JobContextValidator
+      renderJobSelection={() => (
+        <JobSelectionInterface
+          title="Variation Orders"
+          description="Please select a job to view variation orders"
+        />
+      )}
+    >
+      <VariationOrderContent jobId={jobId} />
+    </JobContextValidator>
+  );
+}
+
+// Separate component for the actual variation order content
+function VariationOrderContent({ jobId }: { jobId: string }) {
   const { user } = useAuth();
   const [loading, setLoading] = useState(false);
   const [orders, setOrders] = useState<VariationOrder[]>([]);
@@ -67,6 +77,7 @@ export default function VariationOrderPage() {
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [reviewAction, setReviewAction] = useState<'accepted' | 'rejected'>('accepted');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [reviewComment, setReviewComment] = useState("");
 
   const [formData, setFormData] = useState({
     title: "",
@@ -164,6 +175,7 @@ export default function VariationOrderPage() {
   const handleReview = (orderId: string, action: 'accepted' | 'rejected') => {
     setSelectedOrderId(orderId);
     setReviewAction(action);
+    setReviewComment(""); // Reset comment when opening modal
     setShowReviewModal(true);
   };
 
@@ -173,7 +185,8 @@ export default function VariationOrderPage() {
     try {
       await supabaseUtils.updateVariationOrder(selectedOrderId, { 
         status: reviewAction,
-        reviewed_by: user?.id 
+        reviewed_by: user?.id,
+        review_comment: reviewComment.trim() || null
       });
       fetchVariationOrders();
     } catch (error) {
@@ -181,6 +194,7 @@ export default function VariationOrderPage() {
     } finally {
       setShowReviewModal(false);
       setSelectedOrderId(null);
+      setReviewComment("");
     }
   };
 
@@ -197,32 +211,36 @@ export default function VariationOrderPage() {
 
   const canCreate = user?.role === 'Main-Contractor';
   const canReview = user?.role === 'Client';
+  const isReadOnly = user?.role === 'Sub-Contractor' || user?.role === 'Project Coordinator';
 
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Page Header */}
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => navigate(`/jobs/${jobId}/logs`)}
-          >
-            <ArrowLeft size={20} />
-          </Button>
-          <div>
-            <h1 className="text-2xl font-bold text-foreground">Variation Orders</h1>
-            <p className="text-muted-foreground">
-              Manage project variation orders and requests
-            </p>
-          </div>
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">Variation Orders</h1>
+          <p className="text-muted-foreground">
+            {isReadOnly 
+              ? "View project variation orders and their status" 
+              : "Manage project variation orders and requests"}
+          </p>
         </div>
-        {canCreate && (
-          <Button onClick={() => setShowForm(true)}>
-            <Plus size={16} className="mr-2" />
-            New Order
+        <div className="flex items-center gap-2">
+          {canCreate && (
+            <Button onClick={() => setShowForm(true)}>
+              <Plus size={16} className="mr-2" />
+              New Order
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            onClick={() => {
+              window.location.href = window.location.pathname;
+            }}
+          >
+            Change Job
           </Button>
-        )}
+        </div>
       </div>
 
       {/* Orders List */}
@@ -245,8 +263,8 @@ export default function VariationOrderPage() {
                     order.status === "accepted"
                       ? "approved"
                       : order.status === "rejected"
-                      ? "destructive"
-                      : "secondary"
+                      ? "rejected"
+                      : "pending"
                   }
                 >
                   {order.status.charAt(0).toUpperCase() + order.status.slice(1)}
@@ -257,13 +275,13 @@ export default function VariationOrderPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
                 <div>
                   <Label className="text-sm font-medium text-muted-foreground">Requested By</Label>
-                  <p className="flex items-center gap-2 mt-1">
+                  <div className="flex items-center gap-2 mt-1">
                     <User size={14} className="text-muted-foreground" />
                     <span>{order.requested_by_user?.name || 'Unknown'}</span>
                     <Badge variant="outline" className="ml-2">
                       {order.requested_by_user?.role || 'Unknown'}
                     </Badge>
-                  </p>
+                  </div>
                 </div>
                 <div>
                   <Label className="text-sm font-medium text-muted-foreground">Amount</Label>
@@ -296,8 +314,15 @@ export default function VariationOrderPage() {
                 <p className="mt-1 text-sm">{order.description}</p>
               </div>
               
+              {order.review_comment && (
+                <div className="mb-4 p-3 bg-muted/50 rounded-md">
+                  <Label className="text-sm font-medium text-muted-foreground">Review Comment</Label>
+                  <p className="mt-1 text-sm">{order.review_comment}</p>
+                </div>
+              )}
+              
               <div className="flex items-center gap-2">
-                {(canCreate || (canReview && order.status === 'pending')) && (
+                {!isReadOnly && (canCreate || (canReview && order.status === 'pending')) && (
                   <>
                     {canReview && order.status === 'pending' && (
                       <>
@@ -313,7 +338,7 @@ export default function VariationOrderPage() {
                           variant="destructive"
                           onClick={() => handleReview(order.id, 'rejected')}
                         >
-                          Reject
+                          Decline
                         </Button>
                       </>
                     )}
@@ -465,11 +490,33 @@ export default function VariationOrderPage() {
       {/* Review Confirmation Modal */}
       <AppModal
         open={showReviewModal}
-        onOpenChange={setShowReviewModal}
+        onOpenChange={(open) => {
+          setShowReviewModal(open);
+          if (!open) {
+            setReviewComment("");
+          }
+        }}
         type="info"
-        title={`${reviewAction === 'accepted' ? 'Accept' : 'Reject'} Variation Order?`}
-        description={`Are you sure you want to ${reviewAction} this variation order?`}
-        confirmLabel={reviewAction === 'accepted' ? 'Accept' : 'Reject'}
+        title={`${reviewAction === 'accepted' ? 'Accept' : 'Decline'} Variation Order?`}
+        description={
+          <div className="space-y-4">
+            <p>Are you sure you want to {reviewAction === 'accepted' ? 'accept' : 'decline'} this variation order?</p>
+            <div className="space-y-2">
+              <Label htmlFor="review-comment">
+                Comment {reviewAction === 'rejected' ? '(Optional)' : '(Optional)'}
+              </Label>
+              <Textarea
+                id="review-comment"
+                value={reviewComment}
+                onChange={(e) => setReviewComment(e.target.value)}
+                placeholder={`Add a comment about your ${reviewAction === 'accepted' ? 'acceptance' : 'rejection'}...`}
+                rows={3}
+                className="w-full"
+              />
+            </div>
+          </div>
+        }
+        confirmLabel={reviewAction === 'accepted' ? 'Accept' : 'Decline'}
         cancelLabel="Cancel"
         onConfirm={confirmReview}
       />
